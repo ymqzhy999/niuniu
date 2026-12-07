@@ -87,6 +87,10 @@ var chat_empty_note: Control
 var chat_pic_row: HBoxContainer
 var chat_pic_tex: TextureRect
 var chat_pic_label: Label
+var chat_sticker_panel: PanelContainer
+var chat_sticker_grid: GridContainer
+var chat_sticker_status: Label
+var chat_sticker_busy := false
 
 var records_page: Control
 var records_tabs_box: PanelContainer
@@ -700,10 +704,12 @@ func _texture(path: String, size: Vector2) -> TextureRect:
 		var img := Image.load_from_file(path)
 		if img != null and not img.is_empty():
 			# 只按显示尺寸的 2 倍解码，避免 120×120 缩略图背后挂一张 4000px 原图。
-			var max_side := maxi(1, int(maxf(size.x, size.y) * 2.0))
-			if maxi(img.get_width(), img.get_height()) > max_side:
-				var scale := float(max_side) / float(maxi(img.get_width(), img.get_height()))
-				img.resize(maxi(1, int(round(img.get_width() * scale))), maxi(1, int(round(img.get_height() * scale))), Image.INTERPOLATE_BILINEAR)
+			# size 为 0 时表示“让控件自己撑满”，例如表情网格，不做 1px 降采样。
+			if size.x > 0.0 or size.y > 0.0:
+				var max_side := maxi(1, int(maxf(size.x, size.y) * 2.0))
+				if maxi(img.get_width(), img.get_height()) > max_side:
+					var scale := float(max_side) / float(maxi(img.get_width(), img.get_height()))
+					img.resize(maxi(1, int(round(img.get_width() * scale))), maxi(1, int(round(img.get_height() * scale))), Image.INTERPOLATE_BILINEAR)
 			var tex := ImageTexture.create_from_image(img)
 			tr.texture = tex
 			_tex_cache[key] = tex
@@ -1095,6 +1101,208 @@ func _build_chat() -> void:
 	host.chat_scroll = chat_scroll
 	host.chat_box = chat_box
 	host.chat_card = chat_page
+	_build_chat_sticker_drawer()
+
+
+func _build_chat_sticker_drawer() -> void:
+	# 聊天里的表情夹：不用跳到「记录」页，点一张就能直接发。
+	chat_sticker_panel = _paper_panel(CARD, 20, 8)
+	chat_sticker_panel.name = "ChatStickerDrawer"
+	chat_sticker_panel.anchor_left = 0.0
+	chat_sticker_panel.anchor_right = 1.0
+	chat_sticker_panel.anchor_top = 1.0
+	chat_sticker_panel.anchor_bottom = 1.0
+	chat_sticker_panel.offset_left = 12
+	chat_sticker_panel.offset_right = -12
+	chat_sticker_panel.offset_top = -430
+	chat_sticker_panel.offset_bottom = -84
+	chat_sticker_panel.visible = false
+	chat_sticker_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	chat_page.add_child(chat_sticker_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 7)
+	chat_sticker_panel.add_child(v)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 7)
+	v.add_child(head)
+	head.add_child(_label("牛牛的表情夹", 16, INK, true))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(sp)
+	var close := _icon_btn("close", 26, PAPER_DEEP, MUTED)
+	close.pressed.connect(_close_chat_sticker_drawer)
+	head.add_child(close)
+	chat_sticker_status = _label("点一张，直接发给牛牛", 10, MUTED, false, true)
+	v.add_child(chat_sticker_status)
+	var tools := HBoxContainer.new()
+	tools.add_theme_constant_override("separation", 6)
+	v.add_child(tools)
+	var make := _text_button("从相片做一张", true, 34)
+	make.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	make.add_theme_font_size_override("font_size", 10)
+	make.pressed.connect(_pick_sticker_source)
+	tools.add_child(make)
+	var give := _text_button("让牛牛发一张", false, 34)
+	give.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	give.add_theme_font_size_override("font_size", 10)
+	give.pressed.connect(_niuniu_send_random_sticker)
+	tools.add_child(give)
+	var manage := _text_button("管理", false, 34)
+	manage.add_theme_font_size_override("font_size", 10)
+	manage.pressed.connect(func():
+		_close_chat_sticker_drawer()
+		open_page("records")
+		_switch_record_tab("stickers")
+	)
+	tools.add_child(manage)
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.custom_minimum_size = Vector2(0, 190)
+	_thin_scroll(sc)
+	v.add_child(sc)
+	chat_sticker_grid = GridContainer.new()
+	chat_sticker_grid.columns = 3
+	chat_sticker_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chat_sticker_grid.add_theme_constant_override("h_separation", 7)
+	chat_sticker_grid.add_theme_constant_override("v_separation", 7)
+	sc.add_child(chat_sticker_grid)
+	v.add_child(_label("从相片做好的表情会自动存进这里；点「让牛牛发一张」则由牛牛挑一张发给你。", 9, SOFT, false, true))
+
+
+func _settle_sticker_files() -> Array:
+	var out: Array = []
+	var dir := ProjectSettings.globalize_path("user://data/stickers")
+	var d := DirAccess.open(dir)
+	if d == null:
+		return out
+	d.list_dir_begin()
+	var f := d.get_next()
+	while f != "":
+		if not d.current_is_dir() and f.to_lower().ends_with(".png"):
+			out.append(dir.path_join(f))
+		f = d.get_next()
+	d.list_dir_end()
+	out.sort()
+	out.reverse()
+	return out
+
+
+func _refresh_chat_stickers() -> void:
+	if chat_sticker_grid == null:
+		return
+	for c in chat_sticker_grid.get_children():
+		c.queue_free()
+	var files := _settle_sticker_files()
+	chat_sticker_grid.columns = 1 if files.is_empty() else 3
+	var shown := mini(files.size(), 60)
+	for i in range(shown):
+		var p := str(files[i])
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(0, 86)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_contents = true
+		b.add_theme_stylebox_override("normal", _style(CARD, 12, LINE, 1, 0))
+		b.add_theme_stylebox_override("hover", _style(CARD_ALT, 12, LINE, 1, 3))
+		b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 12, LINE, 1, 0))
+		var tr := _texture(p, Vector2(0, 0))
+		tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		tr.offset_left = 5
+		tr.offset_right = -5
+		tr.offset_top = 5
+		tr.offset_bottom = -5
+		b.add_child(tr)
+		b.pressed.connect(func(): _send_sticker_to_chat(p))
+		chat_sticker_grid.add_child(b)
+	if files.is_empty():
+		var empty := _label("表情夹还是空的。\n点「从相片做一张」，牛牛会把图裁成纸片表情。", 11, MUTED, false, true)
+		empty.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chat_sticker_grid.add_child(empty)
+		chat_sticker_status.text = "还没有表情 · 从相片做一张"
+	else:
+		chat_sticker_status.text = "已收 %d 张 · 点一张直接发给牛牛%s" % [files.size(), (" · 只显示最新 60 张" if files.size() > 60 else "")]
+
+
+func _open_chat_sticker_drawer() -> void:
+	if chat_sticker_panel == null:
+		return
+	chat_sticker_panel.visible = not chat_sticker_panel.visible
+	if chat_sticker_panel.visible:
+		_refresh_chat_stickers()
+
+
+func _close_chat_sticker_drawer() -> void:
+	if chat_sticker_panel:
+		chat_sticker_panel.visible = false
+
+
+func _pick_sticker_source() -> void:
+	# FileDialog 属于图库页；聊天先打开时按需补建图库页，但不切过去。
+	_ensure_page("gallery")
+	if file_dlg == null:
+		show_toast("图片选择器还没准备好")
+		return
+	gallery_mode = "sticker"
+	file_dlg.popup_centered_ratio(0.82)
+
+
+func _make_chat_sticker_from_image(src: String) -> void:
+	if chat_sticker_busy or gallery == null:
+		return
+	chat_sticker_busy = true
+	chat_sticker_status.text = "牛牛正在把这张图折成表情…"
+	await get_tree().process_frame
+	var p: String = gallery.make_sticker(src)
+	chat_sticker_busy = false
+	if p == "":
+		chat_sticker_status.text = "这张图没读出来，再换一张试试"
+		show_toast("做成表情失败")
+		return
+	if affection:
+		affection.register_sticker()
+		affection.check_achievements()
+	_refresh_chat_stickers()
+	_close_chat_sticker_drawer()
+	show_toast("表情做好了，在表情夹里点它就能发")
+	# 让用户立刻看到新表情：重新打开抽屉并把最新一张放在第一格。
+	chat_sticker_panel.visible = true
+	chat_sticker_status.text = "新表情已落纸 · 点第一张发给牛牛"
+
+
+func _send_sticker_to_chat(path: String) -> void:
+	if path == "" or host == null:
+		return
+	if host.chat_busy:
+		show_toast("牛牛还在回上一句，等一下再发")
+		return
+	if not host.chat_open:
+		open_page("chat")
+	if preview_overlay:
+		preview_overlay.visible = false
+		preview_gallery_bar.visible = false
+		preview_sticker_bar.visible = false
+	var img := Image.load_from_file(path)
+	if img == null or img.is_empty():
+		show_toast("这张表情读不出来")
+		return
+	host._set_chat_pic(img)
+	host.chat_pic_path = path
+	host.chat_pic_kind = "sticker"
+	_close_chat_sticker_drawer()
+	host._send_chat("", false)
+	show_toast("表情发给牛牛了")
+
+
+func _niuniu_send_random_sticker() -> void:
+	var files := _settle_sticker_files()
+	if files.is_empty():
+		chat_sticker_status.text = "表情夹是空的，先做一张再让牛牛发"
+		return
+	var p := str(files[randi() % files.size()])
+	host._append_chat("牛牛", "", Color(0.86, 0.94, 0.9), p, p, "sticker")
+	_close_chat_sticker_drawer()
+	show_toast("牛牛发了一张表情给你")
 
 
 func _build_records() -> void:
@@ -2207,7 +2415,15 @@ func _build_preview() -> void:
 	preview_sticker_bar.visible = false
 	preview_overlay.add_child(preview_sticker_bar)
 	var sbar := HBoxContainer.new()
+	sbar.add_theme_constant_override("separation", 6)
 	preview_sticker_bar.add_child(sbar)
+	var send := _text_button("发给牛牛", true, 46)
+	send.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	send.pressed.connect(func():
+		if preview_path != "":
+			_send_sticker_to_chat(preview_path)
+	)
+	sbar.add_child(send)
 	var del := _text_button("删除这张表情", false, 46)
 	del.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	del.pressed.connect(_delete_preview_sticker)
@@ -2319,9 +2535,7 @@ func _load_chat() -> void:
 
 
 func _chat_sticker() -> void:
-	open_page("records")
-	_switch_record_tab("stickers")
-	_roll_sticker_prompt()
+	_open_chat_sticker_drawer()
 
 
 func _chat_gallery() -> void:
@@ -4037,6 +4251,10 @@ func _on_gallery_file(path: String) -> void:
 		gallery_selected = p
 		_gallery_look()
 		return
+	if gallery_mode == "sticker":
+		_refresh_gallery()
+		_make_chat_sticker_from_image(p)
+		return
 	_refresh_gallery()
 	show_toast("已放进图片收藏")
 
@@ -4056,6 +4274,7 @@ func _gallery_look() -> void:
 	if chat_pic_label:
 		chat_pic_label.text = "已选择一张图 · 发送给牛牛看看"
 	host.chat_pic_path = gallery_selected
+	host.chat_pic_kind = "image"
 	if affection:
 		affection.register_gallery_share()
 	# 保留 page_stack：从「我的 → 图片收藏 → 让牛牛看看」进聊天后，
@@ -4077,7 +4296,9 @@ func _gallery_make() -> void:
 	if affection:
 		affection.register_sticker()
 	_refresh_gallery()
-	show_toast("做成表情啦，去记录页看看")
+	if chat_sticker_grid:
+		_refresh_chat_stickers()
+	show_toast("做成表情啦，聊天表情夹里点它就能发")
 
 
 func _gallery_delete() -> void:
@@ -4180,9 +4401,11 @@ func open_page(key: String, from_back := false) -> void:
 	elif page_key == "diary" and key != "diary":
 		page_key = "diary"
 	if page_key == "home" or page_key == "":
+		_close_chat_sticker_drawer()
 		page_stack.clear()
 		_go_home()
 		return
+	_close_chat_sticker_drawer()
 	if not current_page.is_empty() and current_page == page_key:
 		return
 	if not from_back and not current_page.is_empty() and current_page != page_key:
@@ -4276,6 +4499,7 @@ func close_page() -> void:
 func _go_home() -> void:
 	page_open = false
 	current_page = ""
+	_close_chat_sticker_drawer()
 	for p in [chat_page, records_page, profile_page, music_page, shop_page, signin_page, achievements_page, diary_page, gallery_page]:
 		if p:
 			p.visible = false

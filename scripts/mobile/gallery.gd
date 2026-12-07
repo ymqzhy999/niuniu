@@ -93,23 +93,173 @@ func remove_file(path: String) -> bool:
 	return DirAccess.remove_absolute(path) == OK
 
 
-func make_sticker(path: String) -> String:
+func make_sticker(path: String, cutout := true) -> String:
 	var img := Image.load_from_file(path)
 	if img == null or img.is_empty():
 		return ""
-	# 表情包输出成方形 512，保留原图比例，加一圈纸边。
+	if cutout:
+		img = _prepare_sticker_subject(img)
+	if img == null or img.is_empty():
+		return ""
+	# 表情包输出成 512 方形纸片：主体居中，留出纸边，不再直接放大原图。
 	var side := 512
-	var scale := minf(float(side) / float(maxi(1, img.get_width())), float(side) / float(maxi(1, img.get_height())))
+	var pad := 28
+	var avail := side - pad * 2
+	var scale := minf(float(avail) / float(maxi(1, img.get_width())), float(avail) / float(maxi(1, img.get_height())))
 	var nw := maxi(1, int(round(img.get_width() * scale)))
 	var nh := maxi(1, int(round(img.get_height() * scale)))
 	img.resize(nw, nh, Image.INTERPOLATE_LANCZOS)
 	var canvas := Image.create(side, side, false, Image.FORMAT_RGBA8)
 	canvas.fill(Color("#FFFBF2"))
+	# 极细纸边：让透明抠图主体也像落在纸上，而不是浮在聊天背景里。
+	canvas.fill_rect(Rect2i(0, 0, side, 2), Color("#E4D9C4"))
+	canvas.fill_rect(Rect2i(0, side - 2, side, 2), Color("#E4D9C4"))
+	canvas.fill_rect(Rect2i(0, 0, 2, side), Color("#E4D9C4"))
+	canvas.fill_rect(Rect2i(side - 2, 0, 2, side), Color("#E4D9C4"))
 	canvas.blend_rect(img, Rect2i(0, 0, nw, nh), Vector2i((side - nw) / 2, (side - nh) / 2))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(STICKER_DIR))
 	var out := ProjectSettings.globalize_path(STICKER_DIR).path_join("gallery_" + str(Time.get_unix_time_from_system()).replace(".", "") + ".png")
 	canvas.save_png(out)
 	return out
+
+
+func _prepare_sticker_subject(src: Image) -> Image:
+	# 先缩到 512 再处理：手机相册原图可能 4000px，直接逐像素扫会卡。
+	var img: Image = src.duplicate() as Image
+	var w := img.get_width()
+	var h := img.get_height()
+	if maxi(w, h) > 512:
+		var k := 512.0 / float(maxi(w, h))
+		img.resize(maxi(1, int(round(w * k))), maxi(1, int(round(h * k))), Image.INTERPOLATE_BILINEAR)
+	if img.get_format() != Image.FORMAT_RGBA8:
+		img.convert(Image.FORMAT_RGBA8)
+	w = img.get_width()
+	h = img.get_height()
+	var used := _used_rect(img)
+	# 原图本身已经带透明背景：裁掉空白就行，不再猜背景色。
+	if used.size.x * used.size.y < int(w * h * 0.95):
+		return _crop_with_pad(img, used)
+	var bg := _corner_background(img)
+	if bg.a <= 0.01:
+		return img
+	# 只对白墙/浅色纯底做抠图。草地、夜景这种深色或高饱和背景直接回退整图，
+	# 否则颜色泛洪会把牛牛的深色耳朵/身体一起吃掉。
+	var bmax := maxf(bg.r, maxf(bg.g, bg.b))
+	var bmin := minf(bg.r, minf(bg.g, bg.b))
+	var sat := (bmax - bmin) / maxf(bmax, 0.001)
+	if bmax < 0.62 or sat > 0.16:
+		return img
+	var cut := _flood_background(img, bg, 0.14)
+	if cut < 0.02 or cut > 0.90:
+		return img
+	used = _used_rect(img)
+	if used.size.x < 2 or used.size.y < 2:
+		return img
+	return _crop_with_pad(img, used)
+
+
+func _crop_with_pad(img: Image, used: Rect2i) -> Image:
+	var pad := 6
+	var w := img.get_width()
+	var h := img.get_height()
+	var x0 := maxi(0, used.position.x - pad)
+	var y0 := maxi(0, used.position.y - pad)
+	var x1 := mini(w, used.position.x + used.size.x + pad)
+	var y1 := mini(h, used.position.y + used.size.y + pad)
+	return img.get_region(Rect2i(x0, y0, x1 - x0, y1 - y0))
+
+
+func _corner_background(img: Image) -> Color:
+	var w := img.get_width()
+	var h := img.get_height()
+	var n := mini(12, mini(w, h))
+	var pts := [Vector2i(0, 0), Vector2i(w - n, 0), Vector2i(0, h - n), Vector2i(w - n, h - n)]
+	var cols: Array = []
+	for pt in pts:
+		var acc := Color(0, 0, 0, 0)
+		var count := 0
+		for y in range(pt.y, pt.y + n):
+			for x in range(pt.x, pt.x + n):
+				acc += img.get_pixel(x, y)
+				count += 1
+		cols.append(acc / float(maxi(1, count)))
+	var avg := Color(0, 0, 0, 0)
+	for c in cols:
+		avg += c
+	avg = avg / float(cols.size())
+	var spread := 0.0
+	for c in cols:
+		spread = maxf(spread, maxf(abs(c.r - avg.r), maxf(abs(c.g - avg.g), abs(c.b - avg.b))))
+	if spread > 0.24:
+		# 四角颜色差异大，说明不是纯色棚拍/白底图，贸然抠图会吃掉主体。
+		return Color(0, 0, 0, 0)
+	avg.a = 1.0
+	return avg
+
+
+func _flood_background(img: Image, bg: Color, tol: float) -> float:
+	var w := img.get_width()
+	var h := img.get_height()
+	var seen := PackedByteArray()
+	seen.resize(w * h)
+	var stack := PackedInt32Array()
+	for x in range(w):
+		for y in [0, h - 1]:
+			var idx: int = y * w + x
+			if seen[idx] == 0 and _is_bg_pixel(img.get_pixel(x, y), bg, tol):
+				seen[idx] = 1
+				stack.append(idx)
+	for y in range(h):
+		for x in [0, w - 1]:
+			var idx: int = y * w + x
+			if seen[idx] == 0 and _is_bg_pixel(img.get_pixel(x, y), bg, tol):
+				seen[idx] = 1
+				stack.append(idx)
+	var removed := 0
+	while stack.size() > 0:
+		var idx := stack[stack.size() - 1]
+		stack.remove_at(stack.size() - 1)
+		var x := idx % w
+		var y := int(idx / float(w))
+		var c := img.get_pixel(x, y)
+		c.a = 0.0
+		img.set_pixel(x, y, c)
+		removed += 1
+		for nb in [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]:
+			var nx: int = nb[0]
+			var ny: int = nb[1]
+			if nx < 0 or ny < 0 or nx >= w or ny >= h:
+				continue
+			var ni := ny * w + nx
+			if seen[ni] == 0 and _is_bg_pixel(img.get_pixel(nx, ny), bg, tol):
+				seen[ni] = 1
+				stack.append(ni)
+	return float(removed) / float(w * h)
+
+
+func _is_bg_pixel(c: Color, bg: Color, tol: float) -> bool:
+	if c.a <= 0.02:
+		return true
+	return maxf(abs(c.r - bg.r), maxf(abs(c.g - bg.g), abs(c.b - bg.b))) <= tol
+
+
+func _used_rect(img: Image) -> Rect2i:
+	var w := img.get_width()
+	var h := img.get_height()
+	var minx := w
+	var miny := h
+	var maxx := -1
+	var maxy := -1
+	for y in range(h):
+		for x in range(w):
+			if img.get_pixel(x, y).a > 0.02:
+				minx = mini(minx, x)
+				miny = mini(miny, y)
+				maxx = maxi(maxx, x)
+				maxy = maxi(maxy, y)
+	if maxx < 0:
+		return Rect2i(0, 0, w, h)
+	return Rect2i(minx, miny, maxx - minx + 1, maxy - miny + 1)
 
 
 func _is_image(f: String) -> bool:

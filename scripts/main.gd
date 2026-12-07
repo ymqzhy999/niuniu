@@ -234,6 +234,8 @@ var chat_win_placed := false
 ## 待发送的图片：压过尺寸的 base64，随消息一起进 content 数组
 var chat_pic_b64 := ""
 var chat_pic_mime := "image/jpeg"
+var chat_pic_path := ""
+var chat_pic_kind := "image"
 var chat_pic_tex: TextureRect
 var chat_pic_row: HBoxContainer
 var chat_pic_label: Label

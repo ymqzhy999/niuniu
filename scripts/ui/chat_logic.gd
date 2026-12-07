@@ -691,6 +691,7 @@ static func _set_chat_pic(host, img: Image)-> void:
 		return
 	host.chat_pic_b64 = Marshalls.raw_to_base64(buf)
 	host.chat_pic_mime = "image/jpeg"
+	host.chat_pic_kind = "image"
 	if host.chat_pic_tex:
 		host.chat_pic_tex.texture = ImageTexture.create_from_image(img)
 	if host.chat_pic_row:
@@ -701,6 +702,8 @@ static func _set_chat_pic(host, img: Image)-> void:
 static func _clear_chat_pic(host)-> void:
 	host.chat_pic_b64 = ""
 	host.chat_pic_mime = "image/jpeg"
+	host.chat_pic_path = ""
+	host.chat_pic_kind = "image"
 	if host.chat_pic_row:
 		host.chat_pic_row.visible = false
 	if host.chat_pic_tex:
@@ -963,19 +966,25 @@ static func _send_chat(host, raw: String, auto_shot := false)-> void:
 		return
 	var text = raw.strip_edges()
 	var has_pic = host.chat_pic_b64 != ""
+	var pic_kind := "image"
+	if has_pic and str(host.get("chat_pic_kind")) == "sticker":
+		pic_kind = "sticker"
 	if text == "" and not has_pic:
 		return
 	if host.chat_input:
 		host.chat_input.text = ""
+	var show_text: String = text
 	if text == "":
 		text = "看看这张图，用你的语气跟我说说你看到了啥"
+		if pic_kind != "sticker":
+			show_text = text
 	# 截屏/看屏幕/看我在干嘛：先真的抓屏，再带图问视觉模型
 	if not has_pic and not auto_shot and (host._is_screenshot_cmd(text) or host._is_peek_cmd(text)) \
 			and not (host._is_screenshot_cmd(text) and (text.contains("保存") or text.contains("桌面技能"))):
 		host._begin_chat_screenshot(text)
 		return
 	var pic_path := str(host.get("chat_pic_path")) if has_pic else ""
-	host._append_chat("你", text + ("  🖼" if has_pic else ""), Color(0.78, 0.84, 0.96), pic_path, pic_path, "image" if has_pic else "")
+	host._append_chat("你", show_text + ("  🖼" if has_pic and show_text != "" else ""), Color(0.78, 0.84, 0.96), pic_path, pic_path, pic_kind if has_pic else "")
 	NiuAgentLog.event(host, "chat_send", {"text": text.substr(0, 500), "has_pic": has_pic, "auto_shot": auto_shot})
 	# 确定性快路径：“页面没关/关掉搜索页”不先绕模型，直接调用浏览器技能。
 	# 否则模型只回一句“关掉了”，用户看到的页面其实还开着。
