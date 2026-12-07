@@ -5,17 +5,17 @@
 - 工程根目录：`F:\牛牛手机版`
 - Godot：4.7.2 stable
 - 包名：`com.niuniu.companion`
-- 当前构建：`build/niuniu.apk`（v4.1.2「性能优化版」）
-- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.2.apk`
-- 版本：versionCode 7 / versionName 4.1.2
-- APK：122,940,687 bytes，SHA256 `9D9B07AB0BBE257B5AC73CA65864F96963C9D0E04C75DC9D92465FDEBB60D4A2`
+- 当前构建：`build/niuniu.apk`（v4.1.3「代码审查整改版」）
+- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.3.apk`
+- 版本：versionCode 8 / versionName 4.1.3
+- APK：126,426,960 bytes，SHA256 `00046A26AFBA7DC85F316B09DA5883C61FA0212CCBA4D5AB3867569B2E8457AE`
 - 数据保留：`package/retain_data_on_uninstall=true`，更新同包名 + 同签名会保留 `user://data/`；卸载时 Android 10+ 会提供“保留应用数据”选项
 - 设计分辨率：540×960，竖屏，`canvas_items` + `expand`
 - 渲染：GL Compatibility，保证模拟器和中低端手机能跑
 
 > ⚠️ 构建说明：按用户要求，`assets/default_keys.cfg` 已打进 APK，用于首次启动自动填 Key；这意味着 APK 里能提取到 Key。**仅限自用，不要公开发布或发给别人**。若要公开分发，先清空 seed 文件并改成让用户自己填 Key。
 >
-> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。仓库附带的 `build/niuniu-v4.1.2-nokey.apk` 已清空 `api_key` / `agnes_key`，SHA256 `0B790614D702BB4F6B7708F10261262987C731DBD7D4734BC8CF3BE411CD2BB9`；安装后需在设置里填 Key。本地自用完整版仍是上面的 122,940,687 bytes / `9D9B...`。
+> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。仓库附带的 `build/niuniu-v4.1.3-nokey.apk` 已清空 `api_key` / `agnes_key`，SHA256 `7369A934EE727A246528E50B0B73E10DDFAC846472C0B1B661256D1D1F9938F2`；安装后需在设置里填 Key。本地自用完整版是上面的 126,426,960 bytes / `0004...`。
 
 ---
 
@@ -25,10 +25,10 @@
 
 | 范围 | 文件数 | 物理行 | 有效代码 |
 |---|---:|---:|---:|
-| 全部 GDScript | 60 | 21,306 | 18,681 |
-| 手机模块 `scripts/mobile/` | 11 | 6,741 | 5,900 |
-| 其中主 UI `mobile_ui.gd` | 1 | 4,421 | — |
-| 图标库 `ui_icon.gd` | 1 | 280 | — |
+| 全部 GDScript | 61 | 21,682 | 18,947 |
+| 手机模块 `scripts/mobile/` | 12 | 6,977 | 6,094 |
+| 其中主 UI `mobile_ui.gd` | 1 | 4,534 | — |
+| 主题配置 `paper_theme.gd` | 1 | 24 | — |
 
 说明：3D 模型、动画、聊天/日记/表情/音乐/设置大部分从 PC 工程复制复用；本轮在复用之上重写了手机页面层，并新增亲密值、商店、主动找、牛牛日记、图片收藏、表情模板等移动模块。
 
@@ -83,10 +83,10 @@ $env:ANDROID_SDK_ROOT='F:\AndroidBuild\sdk'
 当前 APK：
 
 - `build/niuniu.apk`
-- 122,940,687 bytes
-- SHA256：`9D9B07AB0BBE257B5AC73CA65864F96963C9D0E04C75DC9D92465FDEBB60D4A2`
-- versionCode 7 / versionName 4.1.2；含 arm64-v8a / armeabi-v7a / x86_64
-- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.2.apk`（同 hash）
+- 126,426,960 bytes
+- SHA256：`00046A26AFBA7DC85F316B09DA5883C61FA0212CCBA4D5AB3867569B2E8457AE`
+- versionCode 8 / versionName 4.1.3；含 arm64-v8a / armeabi-v7a / x86_64
+- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.3.apk`（同 hash）
 
 ---
 
@@ -133,17 +133,17 @@ Key 的来源与风险：`assets/default_keys.cfg` 会在首次启动时 seed �
 
 ## 5. 页面结构（v4 折纸牛牛）
 
-> 视觉基线：米白纸底 `#F3EEE4`、纸白卡 `#FFFBF2`、深墨文字 `#2E2921`、陶土强调色 `#C77B52`、鼠尾草绿状态色；纸片卡 14–18 圆角、纸影 12–18% alpha、少量纸胶带和折痕。不是玻璃拟态，也不是粉色奶油风。
+> 视觉基线：米白纸底 `#F3EEE4`、纸白卡 `#FFFBF2`、深墨文字 `#2E2921`、陶土强调色 `#A85F37`、鼠尾草绿状态色；辅助文字 `MUTED #6E6353` / `SOFT #786A57`（对纸白卡 5.69:1 / 5.09:1）。颜色统一由 `scripts/mobile/paper_theme.gd` 提供，纸片卡 14–18 圆角、四层折角（纸影 + 背面色 + 折面高光 + 折痕线）、少量纸胶带。不是玻璃拟态，也不是粉色奶油风。
 
 - **首页**：3D 牛牛全身主视觉；顶部问候、日期、陪伴状态；思考纸卡；主 CTA「和牛牛聊聊」；「摸摸 / 小卖部 / 唱歌 / 休息」四动作；音乐时显示迷你播放器；底部悬浮胶囊三 Tab（牛牛 / 聊天 / 我的）。
 - **聊天**：纸片/陶土气泡、牛牛纸头像、历史记录、图片/表情展示；底部固定纸片输入区，选图时自动加高，键盘出现时抬高；发送、语音/扩展入口保持简洁。
 - **记录**：日记 / 表情包两个分段；日记时间轴 + 正文阅读排版；表情包 2–3 列网格；保留写一篇、刷新、生成与提示词。
-- **我的**：个人信息与陪伴天数；「它现在」三轴（好感/饱腹/心情）；「牛牛的成长」四价值观；快捷入口：小卖部、签到、牛牛日记、图片收藏、成就、音乐；AI 状态、API Key、音乐设置、主题、隐私与数据、模型日志分组展示。
+- **我的**：个人信息与陪伴天数；「它现在」10 枚状态纸贴；「牛牛的成长」四轴纸胶带；快捷入口：小卖部、签到、牛牛日记、图片收藏、成就、音乐；AI 状态、API Key、音乐设置、主题、隐私与数据、模型日志分组展示。
 - **音乐**：独立浅纸底播放器；纸唱片/唱针、播放/暂停、上下首、2px 进度 + 折纸滑块、80px 音量、搜索/队列/本地三枚纸签 Tab、封面行、收藏与下载。
 - **小卖部**：全屏折纸货架，2 列 24 商品、7 类筛选；牛牛币余额、每日投喂上限、投喂结算条、喂养记录；多维糖/热/健标签。
 - **签到**：折纸月历、连续签到、牛牛币奖励；签到后按钮锁定为「今日已签到」。
-- **牛牛日记**：牛牛第一人称日记，本地模板 + 可选 AI 润色；按日期去重，只存本机。
-- **图片收藏**：聊天图片按钮/图库「从相册 +」直接打开 `Pictures` 选图，只存 `user://data/gallery/`；可预览、让牛牛看、做成表情、删除。
+- **牛牛日记**：牛牛第一人称日记，本地模板 + 可选 AI 润色；按日期去重，只存本机；首次读取后缓存，写入后失效，默认只渲染 20 条，超出可「加载更早的日记」。
+- **图片收藏**：聊天图片按钮/图库「从相册 +」直接打开 `Pictures` 选图，只存 `user://data/gallery/`；导入时同步生成 320px 缩略图，列表按显示尺寸解码并缓存；默认 48 张，超出可「加载更多」；可预览、让牛牛看、做成表情、删除。
 
 ---
 
@@ -195,7 +195,7 @@ PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建
 - Android 后台可能被系统省电策略挂起，长时间锁屏后音乐/主动找可能暂停，需要允许后台运行。
 - 聊天走 Agnes，失败自动切 DeepSeek；如果两个 Key 都失效，页面会提示，不会假装回复。
 - 当前用 MuMu 模拟器联调，未在真实手机上验证软键盘、厂商省电策略和蓝牙音频。
-- APK 约 110 MB，包含三套 CPU 架构；只给自己手机用时可以后续裁成单 arm64 包减小体积。
+- APK 约 126 MB，包含三套 CPU 架构；只给自己手机用时可以后续裁成单 arm64 包减小体积。
 - 外观页目前展示主题方向，尚未做实时换肤。
 - **系统通知未接**：牛牛主动找目前只有 App 内折纸横幅；`export_presets.cfg` 已声明 `POST_NOTIFICATIONS`，但还没有 Android 通知 AAR/Java 调用，App 关闭时不会弹系统通知。
 - 牛牛主动找的调度基于“打开 App 时检查 + 15 秒 Timer”，不是后台常驻服务；关闭 App 后到点事件不会在后台准时弹。
@@ -206,6 +206,24 @@ PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建
 ---
 
 ## 9. 变更记录
+
+### 2026-12-07 v4.1.3 代码审查整改（懒加载 / 图片 / 缓存 / 折纸主题）
+
+按审查建议先处理性能与图片链路，再统一折纸主题，不推翻现有页面布局和 3D 牛牛。
+
+- **页面懒加载**：`setup()` 只构建首页、底部导航、Toast、主动横幅和图片预览；新增 `_ensure_page(key)`，聊天、记录、我的、音乐、小卖部、签到、成就、日记、图库首次访问时才创建。懒加载页面用 `root.move_child(page, 1)` 压在导航和浮层下面，不再盖住底栏。启动冷启动从 4.1.2 的 2458ms 降到 937–1013ms（MuMu 实测，非真机帧率）。
+- **图库缩略图**：`gallery.gd` 新增 `gallery_thumbs`、`THUMB_MAX=320`、`thumb_for()`、`_write_thumb()`；导入原图时同步写缩略图，删除原图时一并删缩略图；列表优先读缩略图。
+- **图片缓存与分页**：`_texture()` 对本地图片按“显示尺寸 2 倍”降采样再建 `ImageTexture`，新增 `_tex_cache`，超过 200 条整体清空；图库默认渲染 48 张，超出显示「加载更多 · 还有 N 张」，每次 +48。
+- **日记缓存与分页**：`niuniu_diary.gd` 新增 `_cache / _cache_ready / invalidate()`，`entries()` 命中缓存直接返回，`write_local()` / `write_heart()` 写入后失效；日记页默认 20 条，超出显示「加载更早的日记」。删除 `tick()` 中每 12 秒无条件重读并重建日记页的分支；修正“只有 2 条日记却显示加载更早”的误判（改为按去重后的实际剩余判断）。
+- **我的页停止高频重建**：`tick()` 不再每 1.5 秒 `_refresh_profile_stats() / _refresh_profile_axes()`，只在打开页面或操作后刷新；扫一扫、投喂、签到等仍即时更新。
+- **真正跨帧构建**：`_shop_build_step()` 和 `_music_build_step()` 改为 while 每批最多 6 个 + `await get_tree().process_frame`，代际号在 await 后复查；不再用递归 `call_deferred` 假装分批。
+- **主题集中**：新增 `scripts/mobile/paper_theme.gd`，纸底 `#F3EEE4`、纸白卡 `#FFFBF2`、墨色 `#2E2921`、陶土 `#A85F37`、MUTED `#6E6353`、SOFT `#786A57`、LINE `#E4D9C4` 等统一从该文件取；对纸白卡对比度 INK 13.97:1、MUTED 5.69:1、SOFT 5.09:1、ACCENT 4.67:1。
+- **折角与安全区**：`_add_fold()` 改为四层（外侧纸影、背面纸色、折面高光、折痕亮/暗线），尺寸按卡片短边 10% 在 14–24 之间变化；`_safe_top()` 在移动端用 `DisplayServer.get_display_safe_area()` 换算状态栏/挖孔顶部，失败才回退 30。
+- 顺手修复：`_build_fonts()` 里 `font_bold` 权重误写到 `font.font_weight`；懒加载后 `_on_music_state`、`_on_poke`、`open_gallery` 的空引用保护；`profile` 首次打开补 `sync_from_cfg()`，`music` 首次打开补当前曲目/状态，`diary` 首次打开失效缓存。
+- Android 4.1.3 实测：覆盖安装保留牛牛币 279 与本地数据；首页、小卖部、我的、聊天、音乐、日记、图库页面均能打开；音乐「轻音乐」3 页去重 282 首正常出列表；logcat 无 SCRIPT ERROR / 空引用 / Parse Error。图库缩略图导入与 48 张分页只完成代码与空态页面验证，尚未用大批真实照片压测；商店/音乐跨帧未上 profiler，仅确认页面与列表正常。
+- 构建：versionCode 8 / 4.1.3，126,426,960 bytes，SHA256 `00046A26AFBA7DC85F316B09DA5883C61FA0212CCBA4D5AB3867569B2E8457AE`；交付副本 `build/牛牛伴生版_性能优化版_v4.1.3.apk`。公开无 Key 包 `build/niuniu-v4.1.3-nokey.apk`，126,426,960 bytes，SHA256 `7369A934EE727A246528E50B0B73E10DDFAC846472C0B1B661256D1D1F9938F2`。
+- 代码规模：61 个 GDScript / 21,682 物理行 / 18,947 有效；`scripts/mobile/` 12 文件 / 6,977 行 / 6,094 有效；`mobile_ui.gd` 4,534 行；`paper_theme.gd` 24 行。
+- 本轮截图：`build/final413_home2.png`、`build/final413_shop.png`、`build/lazy_profile2.png`、`build/lazy_chat.png`、`build/lazy_music2.png`、`build/lazy_search.png`、`build/test_diary_413b.png`、`build/test_gallery_413.png`。
 
 ### 2026-12-07 v4.1.2 全量性能整改与小卖部宽度修复（已打包）
 

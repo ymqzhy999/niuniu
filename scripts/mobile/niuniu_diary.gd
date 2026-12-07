@@ -8,6 +8,8 @@ const DIR := "user://data/niuniu_diary"
 
 var host
 var aff: Node
+var _cache: Array = []
+var _cache_ready := false
 
 
 func setup(owner) -> void:
@@ -32,7 +34,14 @@ func request_ai() -> bool:
 	return true
 
 
+func invalidate() -> void:
+	_cache_ready = false
+	_cache.clear()
+
+
 func entries() -> Array:
+	if _cache_ready:
+		return _cache
 	var out: Array = []
 	# 新增的本地日记
 	var dir_path := ProjectSettings.globalize_path(DIR)
@@ -72,6 +81,8 @@ func entries() -> Array:
 		seen[key] = true
 		merged.append(e)
 	merged.sort_custom(func(a, b): return str(a.get("date", "")) + str(a.get("time", "")) > str(b.get("date", "")) + str(b.get("time", "")))
+	_cache = merged
+	_cache_ready = true
 	return merged
 
 
@@ -103,6 +114,7 @@ func write_local(force := false) -> Dictionary:
 		mf.store_line("")
 		mf.store_line(text)
 		mf.close()
+	invalidate()
 	return e
 
 
@@ -127,6 +139,7 @@ func write_heart(text: String) -> Dictionary:
 		return {}
 	f.store_string(JSON.stringify(e))
 	f.close()
+	invalidate()
 	return e
 
 

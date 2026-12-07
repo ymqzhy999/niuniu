@@ -11,6 +11,7 @@
 /build/*.zip
 /build/*.tmp/
 !/build/niuniu-v4.1.2-nokey.apk
+!/build/niuniu-v4.1.3-nokey.apk
 
 # 本地真实 API Key，禁止入库
 /assets/default_keys.cfg

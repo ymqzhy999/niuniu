@@ -8,28 +8,33 @@ const NiuIcon = preload("res://scripts/mobile/ui_icon.gd")
 const Tiers = preload("res://scripts/mobile/character_tiers.gd")
 const StickerPrompts = preload("res://scripts/mobile/sticker_prompts.gd")
 
-const PAPER := Color("#F7F3EA")
-const PAPER_DEEP := Color("#EFE6D6")
-const CARD := Color("#FFFBF2")
-const CARD_ALT := Color("#FBEFDC")
-const INK := Color("#3A332A")
-const MUTED := Color("#8A7F6E")
-const SOFT := Color("#B7AA97")
-const LINE := Color("#E4D9C4")
-const TAPE := Color("#E8B98A")
-const SAGE := Color("#A8C5A2")
-const SAGE_DEEP := Color("#77956F")
-const BLUE := Color("#93AFC4")
-const CLAY := Color("#D9A5A0")
-const ACCENT := Color("#C77B52")
-const ACCENT_DEEP := Color("#9F5A39")
-const DANGER := Color("#B95C4C")
-const NIGHT := Color("#302B24")
-const NIGHT_CARD := Color("#3A342B")
-const CREAM := Color("#FFF7E9")
-const PAPER_BLUE := Color("#E7EEF2")
-const PAPER_SAGE := Color("#E9F0E4")
-const PAPER_CLAY := Color("#F4E4DE")
+const PaperTheme = preload("res://scripts/mobile/paper_theme.gd")
+# 所有纸片、墨色与折角颜色只从 PaperTheme 取，避免各页面各自定义色值。
+# 小字号辅助文字按 WCAG AA 收紧：MUTED 5.7:1、SOFT 5.1:1、ACCENT 4.7:1（对纸白卡）。
+const PAPER := PaperTheme.PAPER
+const PAPER_DEEP := PaperTheme.PAPER_DEEP
+const CARD := PaperTheme.CARD
+const CARD_ALT := PaperTheme.CARD_ALT
+const INK := PaperTheme.INK
+const MUTED := PaperTheme.MUTED
+const SOFT := PaperTheme.SOFT
+const LINE := PaperTheme.LINE
+const TAPE := PaperTheme.TAPE
+const SAGE := PaperTheme.SAGE
+const SAGE_DEEP := PaperTheme.SAGE_DEEP
+const BLUE := PaperTheme.BLUE
+const CLAY := PaperTheme.CLAY
+const ACCENT := PaperTheme.ACCENT
+const ACCENT_DEEP := PaperTheme.ACCENT_DEEP
+const DANGER := PaperTheme.DANGER
+const NIGHT := PaperTheme.NIGHT
+const NIGHT_CARD := PaperTheme.NIGHT_CARD
+const CREAM := PaperTheme.CREAM
+const PAPER_BLUE := PaperTheme.PAPER_BLUE
+const PAPER_SAGE := PaperTheme.PAPER_SAGE
+const PAPER_CLAY := PaperTheme.PAPER_CLAY
+const FOLD_BACK := PaperTheme.FOLD_BACK
+const FOLD_FACE := PaperTheme.FOLD_FACE
 
 const NAV_H := 66
 const NAV_BOTTOM := 13
@@ -230,7 +235,10 @@ var _music_build_cursor := 0
 var _music_build_gen := 0
 var _music_dl_rows: Dictionary = {}
 var _sb_cache: Dictionary = {}
+var _tex_cache: Dictionary = {}
 var _sticker_recent: Array = []
+var gallery_show_limit := 48
+var diary_page_limit := 20
 
 
 func setup(owner) -> void:
@@ -241,15 +249,6 @@ func setup(owner) -> void:
 	_build_root()
 	_ensure_modules()
 	_build_home()
-	_build_chat()
-	_build_records()
-	_build_profile()
-	_build_music()
-	_build_shop()
-	_build_signin()
-	_build_achievements()
-	_build_diary_page()
-	_build_gallery()
 	_build_nav()
 	_build_toast()
 	_build_poke()
@@ -278,19 +277,10 @@ func setup(owner) -> void:
 		_on_music_state(host.music.is_playing())
 	_show_home(false)
 	_focus_camera("home")
-	sync_from_cfg()
 	_update_home_copy()
-	_update_shop_copy()
-	_update_signin_copy()
-	_refresh_achievements()
-	_refresh_diary_page()
+	# 其余页面改为首次访问时再建：启动只付首页、导航和浮层的成本。
 	# 不再每天自动生成一篇流水账；AI 日记改为手动「现在写一篇」。
 	_stop_auto_diary()
-	_refresh_diary()
-	_refresh_stickers()
-	_refresh_gallery()
-	_refresh_music_local()
-	_refresh_music_queue()
 	var preview_path_arg := ""
 	var preview_wait := 2.8
 	var preview_search := ""
@@ -411,10 +401,10 @@ func _build_fonts() -> void:
 	font.font_weight = 400
 	font_bold = SystemFont.new()
 	font_bold.font_names = names
-	font.font_weight = 700
+	font_bold.font_weight = 700
 	font_black = SystemFont.new()
 	font_black.font_names = names
-	font.font_weight = 800
+	font_black.font_weight = 800
 
 
 func _build_root() -> void:
@@ -495,16 +485,26 @@ func _paper_panel(bg := CARD, radius := 16, shadow := 0) -> PanelContainer:
 
 
 func _add_fold(p: Control) -> void:
-	# 直接画在卡片右上角；不要再用 Container 子节点，PanelContainer 会把它
-	# 强行铺到左上角，正是截图里那块像污渍的小三角。
+	# 折角不是一个半透明三角：背面纸色 + 折面高光 + 一道折痕线，
+	# 尺寸随卡片短边轻微变化，避免所有卡片复制同一个 18px 角。
 	p.resized.connect(func(): p.queue_redraw())
 	p.draw.connect(func():
 		var w: float = p.size.x
-		if w <= 24:
+		var h: float = p.size.y
+		if w <= 28.0 or h <= 28.0:
 			return
+		var f := clampf(minf(w, h) * 0.10, 14.0, 24.0)
 		p.draw_colored_polygon(PackedVector2Array([
-			Vector2(w, 0), Vector2(w, 18), Vector2(w - 18, 0)
-		]), Color(0.83, 0.77, 0.66, 0.5))
+			Vector2(w, 1), Vector2(w + 1, f + 2), Vector2(w - f + 1, 1)
+		]), Color(0.28, 0.22, 0.15, 0.10))
+		p.draw_colored_polygon(PackedVector2Array([
+			Vector2(w, 0), Vector2(w, f), Vector2(w - f, 0)
+		]), FOLD_BACK)
+		p.draw_colored_polygon(PackedVector2Array([
+			Vector2(w, 0), Vector2(w - 6, 0), Vector2(w, f - 6)
+		]), FOLD_FACE)
+		p.draw_line(Vector2(w - f + 1, 0), Vector2(w, f - 1), Color(1, 1, 1, 0.55), 1.0, true)
+		p.draw_line(Vector2(w - f + 2, 0), Vector2(w, f), Color(0.42, 0.34, 0.24, 0.20), 1.0, true)
 	)
 
 
@@ -673,6 +673,12 @@ func _rule(text := "") -> Control:
 
 
 func _safe_top() -> float:
+	# 模拟器和无刘海屏用 30 的设计留白；真机有状态栏/挖孔时按系统安全区换算。
+	if OS.has_feature("mobile") and root and root.size.y > 1.0:
+		var win := DisplayServer.window_get_size()
+		var safe := DisplayServer.get_display_safe_area()
+		if win.y > 0 and safe.position.y > 0:
+			return maxf(SAFE_TOP, float(safe.position.y) * root.size.y / float(win.y))
 	return SAFE_TOP
 
 
@@ -682,13 +688,28 @@ func _page_bottom() -> float:
 
 func _texture(path: String, size: Vector2) -> TextureRect:
 	var tr := TextureRect.new()
-	if ResourceLoader.exists(path):
-		tr.texture = load(path)
+	var key := "%s|%d|%d" % [path, int(size.x), int(size.y)]
+	if _tex_cache.has(key):
+		tr.texture = _tex_cache[key]
+	elif ResourceLoader.exists(path):
+		var res: Texture2D = load(path)
+		tr.texture = res
+		_tex_cache[key] = res
 	elif FileAccess.file_exists(path):
 		# 相册收藏拷到 user:// 后是普通绝对路径，ResourceLoader 不认，直接读图片。
 		var img := Image.load_from_file(path)
 		if img != null and not img.is_empty():
-			tr.texture = ImageTexture.create_from_image(img)
+			# 只按显示尺寸的 2 倍解码，避免 120×120 缩略图背后挂一张 4000px 原图。
+			var max_side := maxi(1, int(maxf(size.x, size.y) * 2.0))
+			if maxi(img.get_width(), img.get_height()) > max_side:
+				var scale := float(max_side) / float(maxi(img.get_width(), img.get_height()))
+				img.resize(maxi(1, int(round(img.get_width() * scale))), maxi(1, int(round(img.get_height() * scale))), Image.INTERPOLATE_BILINEAR)
+			var tex := ImageTexture.create_from_image(img)
+			tr.texture = tex
+			_tex_cache[key] = tex
+			if _tex_cache.size() > 200:
+				_tex_cache.clear()
+				_tex_cache[key] = tex
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.custom_minimum_size = size
@@ -2939,7 +2960,7 @@ func _on_music_track(title: String, artist: String) -> void:
 
 
 func _on_music_state(playing: bool) -> void:
-	if playing and host.music and host.music.cur_title != "":
+	if playing and host.music and host.music.cur_title != "" and music_status:
 		music_status.text = "正在放：%s · %s" % [host.music.cur_title, _music_src_name(host.music.cur_src)]
 	if music_toggle_icon:
 		_swap_icon(music_toggle_btn, "pause" if playing else "play", CREAM)
@@ -3385,14 +3406,18 @@ func _refresh_music_results() -> void:
 func _music_build_step(gen: int) -> void:
 	if gen != _music_build_gen or music_results == null:
 		return
-	var made := 0
-	while _music_build_cursor < _music_build_queue.size() and made < 6:
-		var item: Dictionary = _music_build_queue[_music_build_cursor]
-		_music_build_cursor += 1
-		music_results.add_child(_music_row(item["song"], int(item["index"]), _music_results_data))
-		made += 1
-	if _music_build_cursor < _music_build_queue.size():
-		call_deferred("_music_build_step", gen)
+	while _music_build_cursor < _music_build_queue.size():
+		var made := 0
+		while _music_build_cursor < _music_build_queue.size() and made < 6:
+			var item: Dictionary = _music_build_queue[_music_build_cursor]
+			_music_build_cursor += 1
+			music_results.add_child(_music_row(item["song"], int(item["index"]), _music_results_data))
+			made += 1
+		if _music_build_cursor >= _music_build_queue.size():
+			break
+		await get_tree().process_frame
+		if gen != _music_build_gen:
+			return
 
 
 func _set_music_download_row(dl_key: String, pct: float) -> void:
@@ -3572,19 +3597,23 @@ func _update_shop_copy(rebuild_grid := false) -> void:
 func _shop_build_step(gen: int) -> void:
 	if gen != _shop_build_gen or shop_grid == null:
 		return
-	var made := 0
-	while _shop_build_cursor < _shop_build_queue.size() and made < 6:
-		var p: Dictionary = _shop_build_queue[_shop_build_cursor]
-		_shop_build_cursor += 1
-		var card := _shop_card(p)
-		shop_grid.add_child(card)
-		if str(p["id"]) == shop_selected:
-			card.add_theme_stylebox_override("normal", _shop_card_style(CARD, ACCENT, 2, 2))
-		made += 1
-	if _shop_build_cursor < _shop_build_queue.size():
-		call_deferred("_shop_build_step", gen)
-	else:
-		_shop_build_queue = []
+	while _shop_build_cursor < _shop_build_queue.size():
+		var made := 0
+		while _shop_build_cursor < _shop_build_queue.size() and made < 6:
+			var p: Dictionary = _shop_build_queue[_shop_build_cursor]
+			_shop_build_cursor += 1
+			var card := _shop_card(p)
+			shop_grid.add_child(card)
+			if str(p["id"]) == shop_selected:
+				card.add_theme_stylebox_override("normal", _shop_card_style(CARD, ACCENT, 2, 2))
+			made += 1
+		if _shop_build_cursor >= _shop_build_queue.size():
+			break
+		# call_deferred 会在同一 idle 周期内继续跑；await 才是真正让出一帧。
+		await get_tree().process_frame
+		if gen != _shop_build_gen:
+			return
+	_shop_build_queue = []
 
 
 func _shop_has_card(id: String) -> bool:
@@ -3887,6 +3916,8 @@ func _refresh_diary_page() -> void:
 		return
 	# 每天只留一篇长日记；「心里话」不按天合并，想写几条就留几条。
 	var seen := {}
+	var shown := 0
+	var has_more := false
 	for e in entries:
 		var source := str(e.get("source", ""))
 		var day_key := str(e.get("date", ""))
@@ -3894,6 +3925,9 @@ func _refresh_diary_page() -> void:
 			if seen.has(day_key):
 				continue
 			seen[day_key] = true
+		if shown >= diary_page_limit:
+			has_more = true
+			break
 		var card := _paper_panel(CARD, 18, 0)
 		_add_fold(card)
 		diary_page_list.add_child(card)
@@ -3908,6 +3942,15 @@ func _refresh_diary_page() -> void:
 		top.add_child(_label(str(e.get("title", "牛牛的日记")), 10, SOFT))
 		v.add_child(top)
 		v.add_child(_label(str(e.get("text", "")), 13, INK, false, true))
+		shown += 1
+	if has_more:
+		var more := _text_button("加载更早的日记", false, 42)
+		more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		more.pressed.connect(func():
+			diary_page_limit += 20
+			_refresh_diary_page()
+		)
+		diary_page_list.add_child(more)
 
 
 func _write_diary_now_page() -> void:
@@ -3919,9 +3962,13 @@ func _write_diary_now_page() -> void:
 func open_gallery(mode := "view") -> void:
 	gallery_mode = mode
 	gallery_selected = ""
-	gallery_selected_actions.visible = false
-	_refresh_gallery()
-	open_page("gallery")
+	if gallery_selected_actions:
+		gallery_selected_actions.visible = false
+	gallery_show_limit = 48
+	if current_page == "gallery":
+		_refresh_gallery()
+	else:
+		open_page("gallery")
 
 
 func _refresh_gallery() -> void:
@@ -3934,27 +3981,41 @@ func _refresh_gallery() -> void:
 	if files.is_empty():
 		gallery_status.text = "还没有图片，点右上角「从相册 +」"
 		return
-	for f in files:
+	var shown := mini(gallery_show_limit, files.size())
+	for i in range(shown):
+		var f: Dictionary = files[i]
+		var path := str(f["path"])
+		var thumb_path := path
+		if gallery.has_method("thumb_for"):
+			thumb_path = str(gallery.thumb_for(path))
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(146, 144)
 		b.add_theme_stylebox_override("normal", _style(CARD, 12, LINE, 1, 0))
 		b.add_theme_stylebox_override("hover", _style(CARD_ALT, 12, LINE, 1, 3))
 		b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 12, LINE, 1, 0))
-		var tr := _texture(str(f["path"]), Vector2(120, 120))
+		var tr := _texture(thumb_path, Vector2(120, 120))
 		tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		tr.offset_left = 5
 		tr.offset_right = -5
 		tr.offset_top = 5
 		tr.offset_bottom = -5
 		b.add_child(tr)
-		b.set_meta("path", str(f["path"]))
+		b.set_meta("path", path)
 		b.pressed.connect(func():
-			gallery_selected = str(f["path"])
+			gallery_selected = path
 			gallery_selected_actions.visible = true
 			_show_image_preview(gallery_selected)
 		)
 		gallery_grid.add_child(b)
+	if files.size() > shown:
+		var more := _text_button("加载更多 · 还有 %d 张" % (files.size() - shown), false, 42)
+		more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		more.pressed.connect(func():
+			gallery_show_limit += 48
+			_refresh_gallery()
+		)
+		gallery_grid.add_child(more)
 
 
 func _pick_chat_image() -> void:
@@ -4064,13 +4125,58 @@ func _show_image_preview(path: String) -> void:
 
 # ── 页面切换 / 导航 ─────────────────────────────────────
 
+func _ensure_page(key: String) -> void:
+	var page: Control = null
+	match key:
+		"chat":
+			if chat_page == null:
+				_build_chat()
+			page = chat_page
+		"records":
+			if records_page == null:
+				_build_records()
+			page = records_page
+		"profile":
+			if profile_page == null:
+				_build_profile()
+			page = profile_page
+		"music":
+			if music_page == null:
+				_build_music()
+			page = music_page
+		"shop":
+			if shop_page == null:
+				_build_shop()
+			page = shop_page
+		"signin":
+			if signin_page == null:
+				_build_signin()
+			page = signin_page
+		"achievements":
+			if achievements_page == null:
+				_build_achievements()
+			page = achievements_page
+		"diary":
+			if diary_page == null:
+				_build_diary_page()
+			page = diary_page
+		"gallery":
+			if gallery_page == null:
+				_build_gallery()
+			page = gallery_page
+	# 懒加载页面会比导航/Toast 晚加入 root；压到首页之上、浮层之下，避免盖住底栏。
+	if page and root and page.get_parent() == root and root.get_child_count() > 1:
+		root.move_child(page, 1)
+
+
 func open_page(key: String, from_back := false) -> void:
 	var page_key := key
+	var record_tab_override := ""
 	if page_key == "settings":
 		page_key = "profile"
 	elif page_key == "stickers":
 		page_key = "records"
-		_switch_record_tab("stickers")
+		record_tab_override = "stickers"
 	elif page_key == "diary" and key != "diary":
 		page_key = "diary"
 	if page_key == "home" or page_key == "":
@@ -4081,6 +4187,9 @@ func open_page(key: String, from_back := false) -> void:
 		return
 	if not from_back and not current_page.is_empty() and current_page != page_key:
 		page_stack.append(current_page)
+	_ensure_page(page_key)
+	if not record_tab_override.is_empty():
+		_switch_record_tab(record_tab_override)
 	page_open = true
 	current_page = page_key
 	for p in [home_page, chat_page, records_page, profile_page, music_page, shop_page, signin_page, achievements_page, diary_page, gallery_page]:
@@ -4103,13 +4212,15 @@ func open_page(key: String, from_back := false) -> void:
 		"profile":
 			target = profile_page
 			nav_on = true
-			_refresh_profile_stats()
-			_refresh_profile_axes()
+			sync_from_cfg()
 			_refresh_log()
 			notify_check.button_pressed = affection.notify_on
 			_sync_poke_freq_buttons()
 		"music":
 			target = music_page
+			if host.music:
+				_on_music_track(host.music.cur_title, host.music.cur_artist)
+				_on_music_state(host.music.is_playing())
 			_update_profile_music()
 			_music_tick()
 			call_deferred("_refresh_music_local")
@@ -4125,10 +4236,14 @@ func open_page(key: String, from_back := false) -> void:
 			_refresh_achievements()
 		"diary":
 			target = diary_page
+			diary_page_limit = 20
+			if make_diary and make_diary.has_method("invalidate"):
+				make_diary.invalidate()
 			_refresh_diary_page()
 			diary_page_status.text = "牛牛自己的日记 · 本地"
 		"gallery":
 			target = gallery_page
+			gallery_show_limit = 48
 			_refresh_gallery()
 		_:
 			target = home_page
@@ -4266,7 +4381,8 @@ func _on_poke(text: String, kind: String) -> void:
 	tw.tween_callback(func(): poke_banner.visible = false)
 	if kind == "hungry":
 		poke_label.text = text + "  去小卖部 →"
-		shop_hint.text = "牛牛饿了，去投喂它"
+		if shop_hint:
+			shop_hint.text = "牛牛饿了，去投喂它"
 
 
 # ── 每帧 ─────────────────────────────────────────────────
@@ -4285,8 +4401,8 @@ func tick(delta: float) -> void:
 		_music_tick()
 	if current_page == "profile" and Time.get_ticks_msec() - _last_profile_refresh > 1500:
 		_last_profile_refresh = Time.get_ticks_msec()
-		_refresh_profile_stats()
-		_refresh_profile_axes()
+		# 只更新首页的实时文案；我的页统计/四轴改为打开页时和操作后刷新，
+		# 不再每 1.5 秒销毁、重建 10 张状态贴和 4 条纸胶带。
 		_update_home_copy()
 	if current_page == "shop" and Time.get_ticks_msec() - _last_shop_refresh > 800:
 		_last_shop_refresh = Time.get_ticks_msec()
@@ -4294,9 +4410,6 @@ func tick(delta: float) -> void:
 	if current_page == "" and Time.get_ticks_msec() - _last_home_thought > 9000:
 		_last_home_thought = Time.get_ticks_msec()
 		_update_home_copy()
-	if current_page == "diary" and Time.get_ticks_msec() - _last_diary_refresh > 12000:
-		_last_diary_refresh = Time.get_ticks_msec()
-		_refresh_diary_page()
 
 
 func _update_chat_keyboard() -> void:

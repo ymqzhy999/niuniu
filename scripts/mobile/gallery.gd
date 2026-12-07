@@ -5,11 +5,14 @@ extends Node
 
 const DIR := "user://data/gallery"
 const STICKER_DIR := "user://data/stickers"
+const THUMB_DIR := "user://data/gallery_thumbs"
+const THUMB_MAX := 320
 
 
 func setup(_owner) -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(STICKER_DIR))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(THUMB_DIR))
 
 
 func files() -> Array:
@@ -38,7 +41,38 @@ func add_image(img: Image, base_name := "") -> String:
 	n = n.replace("/", "_").replace("\\", "_")
 	var path := ProjectSettings.globalize_path(DIR).path_join(n + ".png")
 	img.save_png(path)
+	_write_thumb(n, img)
 	return path
+
+
+func thumb_for(path: String) -> String:
+	if path == "" or not FileAccess.file_exists(path):
+		return path
+	var base := path.get_file().get_basename()
+	var out := ProjectSettings.globalize_path(THUMB_DIR).path_join(base + ".png")
+	if FileAccess.file_exists(out):
+		return out
+	var img := Image.load_from_file(path)
+	if img == null or img.is_empty():
+		return path
+	_write_thumb(base, img, out)
+	return out if FileAccess.file_exists(out) else path
+
+
+func _write_thumb(base: String, img: Image, out_path := "") -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(THUMB_DIR))
+	var out := out_path
+	if out == "":
+		out = ProjectSettings.globalize_path(THUMB_DIR).path_join(base + ".png")
+	var tw := maxi(1, img.get_width())
+	var th := maxi(1, img.get_height())
+	var scale := minf(1.0, float(THUMB_MAX) / float(maxi(tw, th)))
+	var nw := maxi(1, int(round(tw * scale)))
+	var nh := maxi(1, int(round(th * scale)))
+	var thumb: Image = img.duplicate() as Image
+	if scale < 1.0:
+		thumb.resize(nw, nh, Image.INTERPOLATE_BILINEAR)
+	thumb.save_png(out)
 
 
 func add_file(path: String) -> String:
@@ -53,6 +87,9 @@ func add_file(path: String) -> String:
 func remove_file(path: String) -> bool:
 	if path == "" or not FileAccess.file_exists(path):
 		return false
+	var thumb := ProjectSettings.globalize_path(THUMB_DIR).path_join(path.get_file().get_basename() + ".png")
+	if FileAccess.file_exists(thumb):
+		DirAccess.remove_absolute(thumb)
 	return DirAccess.remove_absolute(path) == OK
 
 
