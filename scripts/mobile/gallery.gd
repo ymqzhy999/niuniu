@@ -6,14 +6,214 @@ extends Node
 const DIR := "user://data/gallery"
 const STICKER_DIR := "user://data/stickers"
 const THUMB_DIR := "user://data/gallery_thumbs"
+const STICKER_THUMB_DIR := "user://data/sticker_thumbs"
 const THUMB_MAX := 320
+const STICKER_THUMB_MAX := 160
+
+# 所有图片解码/缩放/保存都放到这个后台线程。主线程只收结果、贴图。
+var _job_mutex := Mutex.new()
+var _job_wake := Semaphore.new()
+var _jobs: Array = []
+var _results: Array = []
+var _thumb_queued: Dictionary = {}
+var _job_thread: Thread
+var _job_stop := false
+var _job_seq := 0
 
 
 func setup(_owner) -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(STICKER_DIR))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(THUMB_DIR))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(STICKER_THUMB_DIR))
 	_strip_existing_paper_frames()
+	_job_thread = Thread.new()
+	_job_thread.start(Callable(self, "_worker_loop"))
+
+
+func _exit_tree() -> void:
+	_job_stop = true
+	_job_wake.post()
+	if _job_thread != null and _job_thread.is_started():
+		_job_thread.wait_to_finish()
+
+
+func _worker_loop() -> void:
+	while not _job_stop:
+		_job_wake.wait()
+		while not _job_stop:
+			_job_mutex.lock()
+			if _jobs.is_empty():
+				_job_mutex.unlock()
+				break
+			var job: Dictionary = _jobs.pop_front()
+			_job_mutex.unlock()
+			var result: Dictionary = _run_job(job)
+			_job_mutex.lock()
+			_results.append(result)
+			_job_mutex.unlock()
+
+
+func submit_job(kind: String, path: String, meta: Dictionary = {}) -> int:
+	_job_seq += 1
+	var job := {"id": _job_seq, "kind": kind, "path": path, "meta": meta.duplicate()}
+	_job_mutex.lock()
+	_jobs.append(job)
+	_job_mutex.unlock()
+	_job_wake.post()
+	return _job_seq
+
+
+func pending_jobs() -> int:
+	_job_mutex.lock()
+	var n := _jobs.size() + _results.size()
+	_job_mutex.unlock()
+	return n
+
+
+func poll_results() -> Array:
+	var out: Array = []
+	_job_mutex.lock()
+	out = _results.duplicate()
+	_results.clear()
+	for r in out:
+		var kind := str(r.get("kind", ""))
+		var meta: Dictionary = r.get("meta", {})
+		if kind == "thumb_backfill":
+			_thumb_queued.erase(str(meta.get("path", "")))
+		elif kind == "sticker_thumb":
+			_thumb_queued.erase(str(meta.get("path", "")))
+	_job_mutex.unlock()
+	return out
+
+
+func _run_job(job: Dictionary) -> Dictionary:
+	var kind := str(job.get("kind", ""))
+	var src := str(job.get("path", ""))
+	var meta: Dictionary = job.get("meta", {})
+	var res := {"id": int(job.get("id", 0)), "kind": kind, "ok": false, "path": "", "thumb": "", "error": "", "meta": meta}
+	if kind == "gallery_add":
+		var img := Image.load_from_file(src)
+		if img == null or img.is_empty():
+			res["error"] = "unreadable"
+			return res
+		var base := "gallery_%s_%d" % [str(Time.get_unix_time_from_system()).replace(".", ""), int(job.get("id", 0))]
+		var out := ProjectSettings.globalize_path(DIR).path_join(base + ".png")
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
+		if img.save_png(out) != OK:
+			res["error"] = "save_failed"
+			return res
+		_write_thumb(base, img)
+		res["ok"] = true
+		res["path"] = out
+		res["thumb"] = thumb_path(out)
+		return res
+	if kind == "sticker_upload" or kind == "sticker_cutout":
+		var img2 := Image.load_from_file(src)
+		if img2 == null or img2.is_empty():
+			res["error"] = "unreadable"
+			return res
+		if kind == "sticker_cutout":
+			img2 = _prepare_sticker_subject(img2)
+		if img2 == null or img2.is_empty():
+			res["error"] = "cutout_failed"
+			return res
+		if img2.get_format() != Image.FORMAT_RGBA8:
+			img2.convert(Image.FORMAT_RGBA8)
+		var max_side := 512
+		if maxi(img2.get_width(), img2.get_height()) > max_side:
+			var k := float(max_side) / float(maxi(img2.get_width(), img2.get_height()))
+			img2.resize(maxi(1, int(round(img2.get_width() * k))), maxi(1, int(round(img2.get_height() * k))), Image.INTERPOLATE_LANCZOS)
+		var prefix := "upload_" if kind == "sticker_upload" else "gallery_"
+		var out2 := ProjectSettings.globalize_path(STICKER_DIR).path_join(prefix + str(Time.get_unix_time_from_system()).replace(".", "") + "_%d.png" % int(job.get("id", 0)))
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(STICKER_DIR))
+		if img2.save_png(out2) != OK:
+			res["error"] = "save_failed"
+			return res
+		_write_sticker_thumb(out2, img2)
+		res["ok"] = true
+		res["path"] = out2
+		res["thumb"] = sticker_thumb_path(out2)
+		return res
+	if kind == "thumb_backfill":
+		var img3 := Image.load_from_file(src)
+		if img3 == null or img3.is_empty():
+			res["error"] = "unreadable"
+			return res
+		_write_thumb(src.get_file().get_basename(), img3)
+		res["ok"] = true
+		res["path"] = src
+		res["thumb"] = thumb_path(src)
+		return res
+	if kind == "sticker_thumb":
+		var img4 := Image.load_from_file(src)
+		if img4 == null or img4.is_empty():
+			res["error"] = "unreadable"
+			return res
+		_write_sticker_thumb(src, img4)
+		res["ok"] = true
+		res["path"] = src
+		res["thumb"] = sticker_thumb_path(src)
+		return res
+	res["error"] = "unknown_kind"
+	return res
+
+
+func thumb_path(path: String) -> String:
+	if path == "" or not FileAccess.file_exists(path):
+		return ""
+	var out := ProjectSettings.globalize_path(THUMB_DIR).path_join(path.get_file().get_basename() + ".png")
+	return out if FileAccess.file_exists(out) else ""
+
+
+func sticker_thumb_path(path: String) -> String:
+	if path == "" or not FileAccess.file_exists(path):
+		return ""
+	var out := ProjectSettings.globalize_path(STICKER_THUMB_DIR).path_join(path.get_file().get_basename() + ".png")
+	return out if FileAccess.file_exists(out) else ""
+
+
+func queue_thumb(path: String) -> void:
+	if path == "" or thumb_path(path) != "" or _thumb_queued.has(path):
+		return
+	_thumb_queued[path] = true
+	submit_job("thumb_backfill", path, {"path": path})
+
+
+func queue_sticker_thumb(path: String) -> void:
+	if path == "" or sticker_thumb_path(path) != "" or _thumb_queued.has(path):
+		return
+	_thumb_queued[path] = true
+	submit_job("sticker_thumb", path, {"path": path})
+
+
+func _write_sticker_thumb(path: String, img: Image) -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(STICKER_THUMB_DIR))
+	var tw := maxi(1, img.get_width())
+	var th := maxi(1, img.get_height())
+	var scale := minf(1.0, float(STICKER_THUMB_MAX) / float(maxi(tw, th)))
+	var thumb: Image = img.duplicate() as Image
+	if scale < 1.0:
+		thumb.resize(maxi(1, int(round(tw * scale))), maxi(1, int(round(th * scale))), Image.INTERPOLATE_BILINEAR)
+	thumb.save_png(ProjectSettings.globalize_path(STICKER_THUMB_DIR).path_join(path.get_file().get_basename() + ".png"))
+
+
+func sticker_files() -> Array:
+	var out: Array = []
+	var dir := ProjectSettings.globalize_path(STICKER_DIR)
+	var d := DirAccess.open(dir)
+	if d == null:
+		return out
+	d.list_dir_begin()
+	var f := d.get_next()
+	while f != "":
+		if not d.current_is_dir() and f.to_lower().ends_with(".png"):
+			out.append(dir.path_join(f))
+		f = d.get_next()
+	d.list_dir_end()
+	out.sort()
+	out.reverse()
+	return out
 
 
 func files() -> Array:

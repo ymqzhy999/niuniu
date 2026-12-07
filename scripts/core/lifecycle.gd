@@ -185,6 +185,8 @@ static func _ready(host)-> void:
 
 
 static func _tick_mobile(host, delta: float)-> void:
+	if not host.app_active:
+		return
 	host.t += delta
 	host.idle_clock += delta
 	host.feed_cd = maxf(0.0, host.feed_cd - delta)
@@ -194,20 +196,29 @@ static func _tick_mobile(host, delta: float)-> void:
 		host.cfg_timer -= delta
 		if host.cfg_timer <= 0.0:
 			host._save_cfg_now()
-	host.light_timer += delta
-	if host.light_timer > 0.5:
-		host.light_timer = 0.0
-		host._apply_light()
-	if host.state == host.S.SLEEP:
-		host.zzz_timer -= delta
-		if host.zzz_timer <= 0.0:
-			host.zzz_timer = 2.2
-			host._float_zzz()
-	if host.state == host.S.IDLE:
-		host._tick_idle(delta)
-	host._tick_blink(delta)
-	host._apply_pose(delta)
-	host._tick_bob()
+	# 页面会完整盖住 3D 牛牛：非首页时把模型整个停掉，不只降频。
+	# 这样聊天/图库/设置页不再白白跑骨骼、眨眼、bob 和灯光。
+	var home_visible := true
+	if host.mobile_ui != null:
+		home_visible = host.mobile_ui.current_page == "" and not host.mobile_ui.page_open
+	if host.rig != null:
+		host.rig.visible = home_visible
+	if home_visible:
+		host.light_timer += delta
+		if host.light_timer > 0.5:
+			host.light_timer = 0.0
+			host._apply_light()
+		if host.state == host.S.SLEEP:
+			host.zzz_timer -= delta
+			if host.zzz_timer <= 0.0:
+				host.zzz_timer = 2.2
+				host._float_zzz()
+		if host.state == host.S.IDLE:
+			host._tick_idle(delta)
+		host._tick_blink(delta)
+		host._apply_pose(delta)
+		host._tick_bob()
+	# 表情计时和聊天 UI 不依赖 3D 可见性，继续走。
 	host._tick_stickers(delta)
 	if host.mobile_ui != null:
 		host.mobile_ui.tick(delta)

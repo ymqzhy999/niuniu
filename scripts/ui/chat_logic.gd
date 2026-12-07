@@ -1,6 +1,7 @@
 extends RefCounted
 
 const NiuAgentLog = preload("res://scripts/core/agent_log.gd")
+const PaperTheme = preload("res://scripts/mobile/paper_theme.gd")
 
 # 从 main.gd 成组搬出（2026-12-06），逐函数包装回主脚本，行为不变。
 
@@ -83,7 +84,7 @@ static func _bubble_style(host, is_user: bool)-> StyleBoxFlat:
 	var sb = StyleBoxFlat.new()
 	if host.mobile_mode:
 		# v4 折纸聊天：用户是陶土色纸片，牛牛是奶油纸片；不用玻璃和青绿。
-		var bg := Color("#C77B52") if is_user else Color("#FFFBF2")
+		var bg := PaperTheme.ACCENT if is_user else Color("#FFFBF2")
 		sb.bg_color = bg
 		sb.set_corner_radius_all(14)
 		sb.corner_detail = 5
@@ -193,7 +194,7 @@ static func _bubble_avatar(host, is_user: bool)-> Control:
 			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			l.add_theme_font_size_override("font_size", 11)
-			l.add_theme_color_override("font_color", Color("#C77B52"))
+			l.add_theme_color_override("font_color", PaperTheme.ACCENT)
 			ring.add_child(l)
 		else:
 			ring.add_child(host._cow_head(30))
@@ -242,6 +243,8 @@ static func _add_bubble(host, role: String, text: String, ts := 0.0, image_path 
 		p.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	else:
 		p.add_theme_stylebox_override("panel", host._bubble_style(is_user))
+		if host.mobile_mode and host.mobile_ui != null and host.mobile_ui.has_method("_add_fold"):
+			host.mobile_ui._add_fold(p)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var body = VBoxContainer.new()
 	body.add_theme_constant_override("separation", 2 if is_sticker else 4)

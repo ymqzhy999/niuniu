@@ -79,6 +79,7 @@ var ear_mod = null           # SkeletonModifier3D：动画之后锁耳朵
 ## 手机端标记：Android/iOS 或桌面调试参数 --mobile-preview。
 var mobile_mode := false
 var mobile_ui: CanvasLayer
+var app_active := true          # Android 前后台状态；后台时不再跑模型动画
 
 enum S { IDLE, WALK, DRAG, FALL, SLEEP, HAPPY }
 var _state_machine = NiuStateMachine.new()
@@ -1107,10 +1108,13 @@ func _run_python_script(script_name: String)-> bool: return NiuToolDispatcher._r
 func _on_trigger_ai_request(prompt: String)-> void: NiuChatLogic._on_trigger_ai_request(self, prompt)
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
+		app_active = false
 		_save_cfg_now()
 		var aff = get_node_or_null("Affection")
 		if aff != null and aff.has_method("save"):
 			aff.save()
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		app_active = true
 # ── 自测：-- --shot=xx.png --pose=walk --delay=2 ─────────────
 func _debug_walk(d: int)-> void: NiuBehavior._debug_walk(self, d)
 ## 自测：在脸前铺一层红点，标定眼睛的 3D 坐标

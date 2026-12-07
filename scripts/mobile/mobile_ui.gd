@@ -39,7 +39,6 @@ const FOLD_FACE := PaperTheme.FOLD_FACE
 const NAV_H := 66
 const NAV_BOTTOM := 13
 const SAFE_TOP := 30
-const PAGE_BOTTOM := 96
 
 var host
 var root: Control
@@ -87,10 +86,12 @@ var chat_empty_note: Control
 var chat_pic_row: HBoxContainer
 var chat_pic_tex: TextureRect
 var chat_pic_label: Label
-var chat_sticker_panel: PanelContainer
+var chat_sticker_panel: Panel
 var chat_sticker_grid: GridContainer
 var chat_sticker_status: Label
+var chat_sticker_scroll_host: Control
 var chat_sticker_busy := false
+var chat_sticker_tiles: Dictionary = {}
 
 var records_page: Control
 var records_tabs_box: PanelContainer
@@ -102,6 +103,7 @@ var diary_status: Label
 var sticker_grid: GridContainer
 var sticker_prompt: LineEdit
 var sticker_status: Label
+var sticker_tiles: Dictionary = {}
 var active_record_tab := "diary"
 
 var profile_page: Control
@@ -185,6 +187,9 @@ var achievements_box: VBoxContainer
 var diary_page: Control
 var diary_page_list: VBoxContainer
 var diary_page_status: Label
+var diary_page_more_btn: Button
+var diary_page_keys: Dictionary = {}
+var diary_page_shown := 0
 
 var gallery_page: Control
 var gallery_grid: GridContainer
@@ -192,6 +197,10 @@ var gallery_status: Label
 var gallery_mode := "view"
 var gallery_selected := ""
 var gallery_selected_actions: PanelContainer
+var gallery_more_btn: Button
+var gallery_tiles: Dictionary = {}
+var gallery_shown := 0
+var gallery_import_busy := false
 var file_dlg: FileDialog
 
 var toast_center: CenterContainer
@@ -427,18 +436,50 @@ func _build_root() -> void:
 # ── 纸感基础组件 ─────────────────────────────────────────
 
 class PaperGrain extends Control:
-	var tint := Color(0.36, 0.30, 0.23, 0.028)
+	var tint := Color(0.34, 0.27, 0.19, 0.055)
 	func _draw() -> void:
 		var w := size.x
 		var h := size.y
-		for i in range(52):
+		# 纸纤维：长短不一的横向细线，不追求均匀，避免像贴图。
+		for i in range(64):
 			var x := fmod(float(i * 137.0), maxf(1.0, w))
 			var y := fmod(float(i * 241.0 + i * i * 3.0), maxf(1.0, h))
-			draw_line(Vector2(x, y), Vector2(x + 10.0 + float(i % 5), y), tint, 1.0, true)
-		for i in range(18):
+			var ln := 10.0 + float(i % 5) * 3.0
+			var c := tint if i % 3 != 0 else Color(0.55, 0.47, 0.34, 0.045)
+			draw_line(Vector2(x, y), Vector2(x + ln, y), c, 1.0, true)
+		# 纤维结/纸屑
+		for i in range(24):
 			var x := fmod(float(i * 311.0), maxf(1.0, w))
 			var y := fmod(float(i * 97.0), maxf(1.0, h))
-			draw_circle(Vector2(x, y), 1.0 + float(i % 2), Color(0.30, 0.24, 0.18, 0.035))
+			draw_circle(Vector2(x, y), 1.0 + float(i % 2), Color(0.30, 0.24, 0.18, 0.045))
+		# 两道很淡的压痕，让整页像被压过而不是纯色块。
+		draw_line(Vector2(-h * 0.2, h * 0.25), Vector2(w * 1.1, -h * 0.12), Color(0.48, 0.39, 0.27, 0.032), 1.0, true)
+		draw_line(Vector2(-h * 0.3, h * 0.7), Vector2(w * 1.1, h * 0.38), Color(0.55, 0.47, 0.34, 0.024), 1.0, true)
+
+
+class PaperTape extends Control:
+	# 一小截纸胶带：两端不齐、带一点透光和压纹，用来把“纸片”真的粘在页面上。
+	var tint := Color(0.91, 0.73, 0.54, 1.0)
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		if w <= 2.0 or h <= 2.0:
+			return
+		var body := PackedVector2Array([
+			Vector2(0, 3), Vector2(3, 0), Vector2(w - 4, 1), Vector2(w, 5),
+			Vector2(w, h - 4), Vector2(w - 5, h), Vector2(2, h - 1), Vector2(0, h - 5)
+		])
+		var shadow := PackedVector2Array()
+		for v in body:
+			shadow.append(v + Vector2(2, 3))
+		draw_colored_polygon(shadow, Color(0.20, 0.14, 0.08, 0.16))
+		draw_colored_polygon(body, Color(tint.r, tint.g, tint.b, 0.76))
+		draw_line(Vector2(4, 2), Vector2(w - 6, 3), Color(1, 1, 1, 0.34), 1.0, true)
+		draw_line(Vector2(3, h - 3), Vector2(w - 5, h - 2), Color(0.38, 0.25, 0.14, 0.18), 1.0, true)
+		var i := 8.0
+		while i < w - 4.0:
+			draw_line(Vector2(i, 2), Vector2(i - 2, h - 2), Color(1, 1, 1, 0.10), 0.7)
+			i += 7.0
 
 
 func _paper_page(bg: Color) -> Control:
@@ -474,42 +515,83 @@ func _style(bg: Color, radius := 16, border := LINE, border_w := 1, shadow := 0)
 	sb.content_margin_bottom = 12
 	sb.anti_aliasing = true
 	if shadow > 0:
-		sb.shadow_color = Color(0.26, 0.21, 0.14, 0.12)
+		sb.shadow_color = Color(0.24, 0.18, 0.11, 0.17)
 		sb.shadow_size = shadow
-		sb.shadow_offset = Vector2(0, 4)
+		sb.shadow_offset = Vector2(0, 5)
 	_sb_cache[key] = sb
 	return sb
 
 
-func _paper_panel(bg := CARD, radius := 16, shadow := 0) -> PanelContainer:
+func _paper_panel(bg := CARD, radius := 16, shadow := 8) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", _style(bg, radius, LINE, 1, shadow))
 	p.mouse_filter = Control.MOUSE_FILTER_PASS
 	return p
 
 
-func _add_fold(p: Control) -> void:
-	# 折角不是一个半透明三角：背面纸色 + 折面高光 + 一道折痕线，
-	# 尺寸随卡片短边轻微变化，避免所有卡片复制同一个 18px 角。
+func _add_fold(p: Control, second := false) -> void:
+	# 折角不是一个半透明三角：背面纸色 + 折面高光 + 折痕线 + 纸背阴影。
+	# 尺寸随卡片短边变化，大卡片再补一个左下小折，避免每张纸长得一模一样。
 	p.resized.connect(func(): p.queue_redraw())
 	p.draw.connect(func():
 		var w: float = p.size.x
 		var h: float = p.size.y
-		if w <= 28.0 or h <= 28.0:
+		if w <= 30.0 or h <= 30.0:
 			return
-		var f := clampf(minf(w, h) * 0.10, 14.0, 24.0)
+		var f := clampf(minf(w, h) * 0.16, 22.0, 38.0)
+		# 先画折角投在纸面上的影子，折角才会“翘起来”，不再像贴了一个三角。
 		p.draw_colored_polygon(PackedVector2Array([
-			Vector2(w, 1), Vector2(w + 1, f + 2), Vector2(w - f + 1, 1)
-		]), Color(0.28, 0.22, 0.15, 0.10))
+			Vector2(w - f - 5, 7), Vector2(w + 2, f + 10), Vector2(w - f + 2, f + 5)
+		]), Color(0.20, 0.14, 0.08, 0.13))
+		p.draw_colored_polygon(PackedVector2Array([
+			Vector2(w, 1), Vector2(w + 2, f + 4), Vector2(w - f + 1, 1)
+		]), Color(0.24, 0.18, 0.11, 0.22))
 		p.draw_colored_polygon(PackedVector2Array([
 			Vector2(w, 0), Vector2(w, f), Vector2(w - f, 0)
-		]), FOLD_BACK)
+		]), FOLD_BACK.darkened(0.06))
 		p.draw_colored_polygon(PackedVector2Array([
-			Vector2(w, 0), Vector2(w - 6, 0), Vector2(w, f - 6)
-		]), FOLD_FACE)
-		p.draw_line(Vector2(w - f + 1, 0), Vector2(w, f - 1), Color(1, 1, 1, 0.55), 1.0, true)
-		p.draw_line(Vector2(w - f + 2, 0), Vector2(w, f), Color(0.42, 0.34, 0.24, 0.20), 1.0, true)
+			Vector2(w, 0), Vector2(w - 10, 0), Vector2(w, f - 10)
+		]), FOLD_FACE.lightened(0.12))
+		p.draw_line(Vector2(w - f + 1, 0), Vector2(w, f - 1), Color(1, 1, 1, 0.86), 1.4, true)
+		p.draw_line(Vector2(w - f + 2, 0), Vector2(w, f), Color(0.32, 0.23, 0.14, 0.42), 1.2, true)
+		p.draw_line(Vector2(w - f + 5, 1), Vector2(w - 4, f - 4), Color(0.55, 0.43, 0.28, 0.18), 1.0, true)
+		if second and w > 240.0 and h > 44.0:
+			var f2 := clampf(minf(w, h) * 0.07, 12.0, 20.0)
+			p.draw_colored_polygon(PackedVector2Array([
+				Vector2(1, h), Vector2(f2 + 2, h + 1), Vector2(1, h - f2 + 2)
+			]), Color(0.24, 0.18, 0.11, 0.10))
+			p.draw_colored_polygon(PackedVector2Array([
+				Vector2(0, h), Vector2(f2, h), Vector2(0, h - f2)
+			]), FOLD_BACK)
+			p.draw_colored_polygon(PackedVector2Array([
+				Vector2(0, h), Vector2(6, h), Vector2(0, h - 6)
+			]), FOLD_FACE)
+			p.draw_line(Vector2(0, h - f2 + 1), Vector2(f2 - 1, h - 1), Color(1, 1, 1, 0.45), 1.0, true)
+			p.draw_line(Vector2(0, h - f2 + 2), Vector2(f2, h), Color(0.36, 0.27, 0.17, 0.22), 1.0, true)
 	)
+
+
+func _tape(width := 70.0, height := 17.0, tint := TAPE, rot := 0.12) -> PaperTape:
+	var t := PaperTape.new()
+	t.tint = tint
+	t.custom_minimum_size = Vector2(width, height)
+	t.size = Vector2(width, height)
+	t.rotation = rot
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return t
+
+
+func _tape_on_button(b: Button, width := 66.0, tint := TAPE, rot := 0.12) -> void:
+	var t := _tape(width, 16.0, tint, rot)
+	b.add_child(t)
+	t.anchor_left = 1.0
+	t.anchor_right = 1.0
+	t.anchor_top = 0.0
+	t.anchor_bottom = 0.0
+	t.offset_left = -width - 8.0
+	t.offset_right = -8.0
+	t.offset_top = -7.0
+	t.offset_bottom = 9.0
 
 
 func _label(text: String, size := 15, color := INK, bold := false, wrap := false) -> Label:
@@ -686,41 +768,61 @@ func _safe_top() -> float:
 	return SAFE_TOP
 
 
+func _safe_bottom() -> float:
+	# 顶部和底部都按系统安全区换算；手势导航/三键导航由 Android 回报。
+	if OS.has_feature("mobile") and root and root.size.y > 1.0:
+		var win := DisplayServer.window_get_size()
+		var safe := DisplayServer.get_display_safe_area()
+		if win.y > 0:
+			var inset := win.y - (safe.position.y + safe.size.y)
+			if inset > 0:
+				return maxf(float(NAV_BOTTOM), float(inset) * root.size.y / float(win.y))
+	return float(NAV_BOTTOM)
+
+
 func _page_bottom() -> float:
-	return -(NAV_BOTTOM + NAV_H + 14)
+	return -(_safe_bottom() + NAV_H + 14)
 
 
 func _texture(path: String, size: Vector2) -> TextureRect:
 	var tr := TextureRect.new()
-	var key := "%s|%d|%d" % [path, int(size.x), int(size.y)]
-	if _tex_cache.has(key):
-		tr.texture = _tex_cache[key]
-	elif ResourceLoader.exists(path):
-		var res: Texture2D = load(path)
-		tr.texture = res
-		_tex_cache[key] = res
-	elif FileAccess.file_exists(path):
-		# 相册收藏拷到 user:// 后是普通绝对路径，ResourceLoader 不认，直接读图片。
-		var img := Image.load_from_file(path)
-		if img != null and not img.is_empty():
-			# 只按显示尺寸的 2 倍解码，避免 120×120 缩略图背后挂一张 4000px 原图。
-			# size 为 0 时表示“让控件自己撑满”，例如表情网格，不做 1px 降采样。
-			if size.x > 0.0 or size.y > 0.0:
-				var max_side := maxi(1, int(maxf(size.x, size.y) * 2.0))
-				if maxi(img.get_width(), img.get_height()) > max_side:
-					var scale := float(max_side) / float(maxi(img.get_width(), img.get_height()))
-					img.resize(maxi(1, int(round(img.get_width() * scale))), maxi(1, int(round(img.get_height() * scale))), Image.INTERPOLATE_BILINEAR)
-			var tex := ImageTexture.create_from_image(img)
-			tr.texture = tex
-			_tex_cache[key] = tex
-			if _tex_cache.size() > 200:
-				_tex_cache.clear()
-				_tex_cache[key] = tex
+	tr.texture = _texture_from_path(path, size)
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.custom_minimum_size = size
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return tr
+
+
+func _texture_from_path(path: String, size: Vector2) -> Texture2D:
+	if path == "":
+		return null
+	var key := "%s|%d|%d" % [path, int(size.x), int(size.y)]
+	if _tex_cache.has(key):
+		return _tex_cache[key]
+	if ResourceLoader.exists(path):
+		var res: Texture2D = load(path)
+		_tex_cache[key] = res
+		return res
+	if not FileAccess.file_exists(path):
+		return null
+	# 相册收藏拷到 user:// 后是普通绝对路径，ResourceLoader 不认，直接读图片。
+	var img := Image.load_from_file(path)
+	if img == null or img.is_empty():
+		return null
+	# 只按显示尺寸的 2 倍解码，避免 120×120 缩略图背后挂一张 4000px 原图。
+	# size 为 0 时表示“让控件自己撑满”，例如表情网格，不做降采样。
+	if size.x > 0.0 or size.y > 0.0:
+		var max_side := maxi(1, int(maxf(size.x, size.y) * 2.0))
+		if maxi(img.get_width(), img.get_height()) > max_side:
+			var scale := float(max_side) / float(maxi(img.get_width(), img.get_height()))
+			img.resize(maxi(1, int(round(img.get_width() * scale))), maxi(1, int(round(img.get_height() * scale))), Image.INTERPOLATE_BILINEAR)
+	var tex := ImageTexture.create_from_image(img)
+	_tex_cache[key] = tex
+	if _tex_cache.size() > 200:
+		_tex_cache.clear()
+		_tex_cache[key] = tex
+	return tex
 
 
 func _chip(text: String, icon_kind := "", tint := PAPER_DEEP) -> PanelContainer:
@@ -860,7 +962,27 @@ func _build_home() -> void:
 	home_tier_label = _label("初识", 11, MUTED)
 	status_row.add_child(home_tier_label)
 
-	var thought := _paper_panel(CARD, 14, 0)
+	var thought_back2 := _paper_panel(PAPER_BLUE, 16, 0)
+	thought_back2.anchor_left = 0.0
+	thought_back2.anchor_right = 0.0
+	thought_back2.offset_left = 14
+	thought_back2.offset_top = _safe_top() + 150
+	thought_back2.offset_right = 307
+	thought_back2.offset_bottom = _safe_top() + 250
+	thought_back2.rotation = 0.030
+	thought_back2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	home_page.add_child(thought_back2)
+	var thought_back := _paper_panel(PAPER_SAGE, 16, 0)
+	thought_back.anchor_left = 0.0
+	thought_back.anchor_right = 0.0
+	thought_back.offset_left = 29
+	thought_back.offset_top = _safe_top() + 160
+	thought_back.offset_right = 309
+	thought_back.offset_bottom = _safe_top() + 248
+	thought_back.rotation = -0.018
+	thought_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	home_page.add_child(thought_back)
+	var thought := _paper_panel(CARD, 14, 10)
 	thought.name = "HomeThought"
 	thought.anchor_left = 0.0
 	thought.anchor_right = 0.0
@@ -874,6 +996,36 @@ func _build_home() -> void:
 			open_page("diary")
 	)
 	home_page.add_child(thought)
+	_add_fold(thought, true)
+	var thought_tape := _tape(82.0, 18.0, TAPE, 0.14)
+	home_page.add_child(thought_tape)
+	thought_tape.anchor_left = 0.0
+	thought_tape.anchor_right = 0.0
+	thought_tape.anchor_top = 0.0
+	thought_tape.anchor_bottom = 0.0
+	thought_tape.offset_left = 196
+	thought_tape.offset_right = 278
+	thought_tape.offset_top = _safe_top() + 146
+	thought_tape.offset_bottom = _safe_top() + 164
+	# 右下角盖一枚小小的“哞”字章，像手账里盖的日期章。
+	var seal := Panel.new()
+	seal.add_theme_stylebox_override("panel", _style(Color(1, 1, 1, 0), 4, DANGER, 2, 0))
+	seal.anchor_left = 0.0
+	seal.anchor_right = 0.0
+	seal.anchor_top = 0.0
+	seal.anchor_bottom = 0.0
+	seal.offset_left = 238
+	seal.offset_right = 280
+	seal.offset_top = _safe_top() + 192
+	seal.offset_bottom = _safe_top() + 234
+	seal.rotation = 0.16
+	seal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var seal_text := _label("哞", 13, DANGER, true)
+	seal_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	seal_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	seal_text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	seal.add_child(seal_text)
+	home_page.add_child(seal)
 	var tv := VBoxContainer.new()
 	tv.add_theme_constant_override("separation", 3)
 	thought.add_child(tv)
@@ -890,7 +1042,7 @@ func _build_home() -> void:
 	home_bottom.offset_left = 22
 	home_bottom.offset_right = -22
 	home_bottom.offset_top = -318
-	home_bottom.offset_bottom = -(NAV_BOTTOM + NAV_H - 16)
+	home_bottom.offset_bottom = -(_safe_bottom() + NAV_H - 16)
 	home_bottom.add_theme_constant_override("separation", 8)
 	home_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	home_page.add_child(home_bottom)
@@ -900,6 +1052,7 @@ func _build_home() -> void:
 	mini_player.mouse_filter = Control.MOUSE_FILTER_STOP
 	mini_player.gui_input.connect(_on_mini_player_input)
 	home_bottom.add_child(mini_player)
+	_add_fold(mini_player)
 	var mini_row := HBoxContainer.new()
 	mini_row.add_theme_constant_override("separation", 9)
 	mini_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -931,21 +1084,32 @@ func _build_home() -> void:
 	var chat_btn := _action_button("和牛牛聊聊", "chat", true, 52)
 	chat_btn.pressed.connect(func(): open_page("chat"))
 	primary_row.add_child(chat_btn)
+	_add_fold(chat_btn, true)
+	var chat_tape := _tape(78.0, 16.0, TAPE, -0.10)
+	chat_btn.add_child(chat_tape)
+	chat_tape.anchor_left = 0.0
+	chat_tape.anchor_right = 0.0
+	chat_tape.anchor_top = 0.0
+	chat_tape.anchor_bottom = 0.0
+	chat_tape.offset_left = 18
+	chat_tape.offset_right = 96
+	chat_tape.offset_top = -7
+	chat_tape.offset_bottom = 9
 
 	var quick := HBoxContainer.new()
 	quick.add_theme_constant_override("separation", 8)
 	home_bottom.add_child(quick)
-	quick.add_child(_round_action("摸摸", "hand", _pet_action))
-	quick.add_child(_round_action("小卖部", "shop", func(): open_page("shop")))
-	quick.add_child(_round_action("唱歌", "music", func(): open_music("home")))
-	quick.add_child(_round_action("休息", "moon", _sleep_action))
+	quick.add_child(_round_action("摸摸", "hand", _pet_action, SAGE))
+	quick.add_child(_round_action("小卖部", "shop", func(): open_page("shop"), PAPER_BLUE))
+	quick.add_child(_round_action("唱歌", "music", func(): open_music("home"), PAPER_CLAY))
+	quick.add_child(_round_action("休息", "moon", _sleep_action, CARD_ALT))
 
 	var hint := _label("点牛牛，摸摸它 · 拖动可以转个身", 9, MUTED)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	home_bottom.add_child(hint)
 
 
-func _round_action(text: String, icon_kind: String, cb: Callable) -> VBoxContainer:
+func _round_action(text: String, icon_kind: String, cb: Callable, bg := CARD) -> VBoxContainer:
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 4)
@@ -953,14 +1117,15 @@ func _round_action(text: String, icon_kind: String, cb: Callable) -> VBoxContain
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, 54)
-	b.add_theme_stylebox_override("normal", _style(CARD, 18, LINE, 1, 0))
-	b.add_theme_stylebox_override("hover", _style(CARD_ALT, 18, LINE, 1, 3))
-	b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 18, LINE, 1, 0))
+	b.add_theme_stylebox_override("normal", _style(bg, 18, LINE, 1, 4))
+	b.add_theme_stylebox_override("hover", _style(bg.lightened(0.05), 18, LINE, 1, 7))
+	b.add_theme_stylebox_override("pressed", _style(bg.darkened(0.04), 18, LINE, 1, 2))
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(_icon(icon_kind, 24, INK, 1.7))
 	b.add_child(center)
+	_add_fold(b)
 	b.pressed.connect(cb)
 	v.add_child(b)
 	var l := _label(text, 9, MUTED, true)
@@ -1011,7 +1176,7 @@ func _build_chat() -> void:
 	chat_scroll.offset_left = 16
 	chat_scroll.offset_right = -16
 	chat_scroll.offset_top = _safe_top() + 58
-	chat_scroll.offset_bottom = -96
+	chat_scroll.offset_bottom = -(_safe_bottom() + 82)
 	chat_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_thin_scroll(chat_scroll)
 	chat_page.add_child(chat_scroll)
@@ -1045,7 +1210,7 @@ func _build_chat() -> void:
 	chat_composer.offset_left = 12
 	chat_composer.offset_right = -12
 	chat_composer.offset_top = -78
-	chat_composer.offset_bottom = -14
+	chat_composer.offset_bottom = -(_safe_bottom() + 1)
 	chat_composer.mouse_filter = Control.MOUSE_FILTER_STOP
 	chat_page.add_child(chat_composer)
 	var cv := VBoxContainer.new()
@@ -1105,69 +1270,87 @@ func _build_chat() -> void:
 
 
 func _build_chat_sticker_drawer() -> void:
-	# 聊天里的表情夹：不用跳到「记录」页，点一张就能直接发。
-	chat_sticker_panel = _paper_panel(CARD, 20, 8)
+	# 聊天里的表情包：微信/QQ 那种紧凑小图网格，不套大纸卡。
+	# 这里用普通 Panel 而不是 PanelContainer：网格再多也不会把抽屉顶高。
+	chat_sticker_panel = Panel.new()
 	chat_sticker_panel.name = "ChatStickerDrawer"
+	chat_sticker_panel.add_theme_stylebox_override("panel", _style(CARD, 20, LINE, 1, 8))
+	chat_sticker_panel.clip_contents = true
 	chat_sticker_panel.anchor_left = 0.0
 	chat_sticker_panel.anchor_right = 1.0
 	chat_sticker_panel.anchor_top = 1.0
 	chat_sticker_panel.anchor_bottom = 1.0
 	chat_sticker_panel.offset_left = 12
 	chat_sticker_panel.offset_right = -12
-	chat_sticker_panel.offset_top = -430
-	chat_sticker_panel.offset_bottom = -84
+	chat_sticker_panel.offset_top = -(_safe_bottom() + 68 + 352)
+	chat_sticker_panel.offset_bottom = -(_safe_bottom() + 68)
 	chat_sticker_panel.visible = false
 	chat_sticker_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	chat_page.add_child(chat_sticker_panel)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 7)
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.offset_left = 14
+	v.offset_right = -14
+	v.offset_top = 12
+	v.offset_bottom = -10
+	v.add_theme_constant_override("separation", 6)
 	chat_sticker_panel.add_child(v)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 7)
 	v.add_child(head)
-	head.add_child(_label("牛牛的表情夹", 16, INK, true))
+	head.add_child(_label("表情包", 17, INK, true))
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(sp)
 	var close := _icon_btn("close", 26, PAPER_DEEP, MUTED)
 	close.pressed.connect(_close_chat_sticker_drawer)
 	head.add_child(close)
-	chat_sticker_status = _label("点一张，直接发给牛牛", 10, MUTED, false, true)
+	chat_sticker_status = _label("点一张，直接发给牛牛", 9, MUTED, false, true)
 	v.add_child(chat_sticker_status)
 	var tools := HBoxContainer.new()
-	tools.add_theme_constant_override("separation", 6)
+	tools.add_theme_constant_override("separation", 5)
 	v.add_child(tools)
-	var make := _text_button("从相片做一张", true, 34)
+	var upload := _text_button("＋ 上传", true, 32)
+	upload.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	upload.add_theme_font_size_override("font_size", 9)
+	upload.pressed.connect(_pick_sticker_upload)
+	tools.add_child(upload)
+	var make := _text_button("照片生成", false, 32)
 	make.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	make.add_theme_font_size_override("font_size", 10)
+	make.add_theme_font_size_override("font_size", 9)
 	make.pressed.connect(_pick_sticker_source)
 	tools.add_child(make)
-	var give := _text_button("让牛牛发一张", false, 34)
+	var give := _text_button("牛牛发", false, 32)
 	give.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	give.add_theme_font_size_override("font_size", 10)
+	give.add_theme_font_size_override("font_size", 9)
 	give.pressed.connect(_niuniu_send_random_sticker)
 	tools.add_child(give)
-	var manage := _text_button("管理", false, 34)
-	manage.add_theme_font_size_override("font_size", 10)
+	var manage := _text_button("管理", false, 32)
+	manage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	manage.add_theme_font_size_override("font_size", 9)
 	manage.pressed.connect(func():
 		_close_chat_sticker_drawer()
 		open_page("records")
 		_switch_record_tab("stickers")
 	)
 	tools.add_child(manage)
+	var sc_host := Control.new()
+	sc_host.custom_minimum_size = Vector2(0, 89)
+	sc_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(sc_host)
+	chat_sticker_scroll_host = sc_host
 	var sc := ScrollContainer.new()
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sc.custom_minimum_size = Vector2(0, 190)
 	_thin_scroll(sc)
-	v.add_child(sc)
+	sc_host.add_child(sc)
 	chat_sticker_grid = GridContainer.new()
-	chat_sticker_grid.columns = 3
+	chat_sticker_grid.columns = 5
 	chat_sticker_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	chat_sticker_grid.add_theme_constant_override("h_separation", 7)
-	chat_sticker_grid.add_theme_constant_override("v_separation", 7)
+	chat_sticker_grid.add_theme_constant_override("h_separation", 5)
+	chat_sticker_grid.add_theme_constant_override("v_separation", 5)
 	sc.add_child(chat_sticker_grid)
-	v.add_child(_label("点一张直接发给牛牛；聊天时它也会看话题，时不时自己配一张。", 9, SOFT, false, true))
+	v.add_child(_label("点小图直接发；牛牛也会看话题，偶尔自己配一张。", 9, SOFT, false, true))
 
 
 func _settle_sticker_files() -> Array:
@@ -1193,39 +1376,65 @@ func _refresh_chat_stickers() -> void:
 		return
 	for c in chat_sticker_grid.get_children():
 		c.queue_free()
+	chat_sticker_tiles.clear()
 	var files := _settle_sticker_files()
-	chat_sticker_grid.columns = 1 if files.is_empty() else 3
+	chat_sticker_grid.columns = 5
 	var shown := mini(files.size(), 60)
 	for i in range(shown):
 		var p := str(files[i])
+		var thumb := ""
+		if gallery != null and gallery.has_method("sticker_thumb_path"):
+			thumb = str(gallery.sticker_thumb_path(p))
+		if thumb == "" and gallery != null:
+			gallery.queue_sticker_thumb(p)
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(0, 86)
+		b.custom_minimum_size = Vector2(0, 84)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.clip_contents = true
-		b.add_theme_stylebox_override("normal", _style(CARD, 12, LINE, 1, 0))
-		b.add_theme_stylebox_override("hover", _style(CARD_ALT, 12, LINE, 1, 3))
-		b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 12, LINE, 1, 0))
-		var tr := _texture(p, Vector2(0, 0))
+		b.add_theme_stylebox_override("normal", _style(Color(0, 0, 0, 0), 8, Color(0, 0, 0, 0), 0))
+		b.add_theme_stylebox_override("hover", _style(PAPER_DEEP, 8, Color(0, 0, 0, 0), 0))
+		b.add_theme_stylebox_override("pressed", _style(CARD_ALT, 8, Color(0, 0, 0, 0), 0))
+		var tr := TextureRect.new()
+		tr.texture = _texture_from_path(thumb, Vector2(80, 80))
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		tr.offset_left = 5
-		tr.offset_right = -5
-		tr.offset_top = 5
-		tr.offset_bottom = -5
+		tr.offset_left = 2
+		tr.offset_right = -2
+		tr.offset_top = 2
+		tr.offset_bottom = -2
 		b.add_child(tr)
+		chat_sticker_tiles[p] = tr
 		b.pressed.connect(func(): _send_sticker_to_chat(p))
 		chat_sticker_grid.add_child(b)
 	if files.is_empty():
-		var empty := _label("表情夹还是空的。\n点「从相片做一张」，牛牛会把图裁成表情。", 11, MUTED, false, true)
+		var empty := _label("表情包还是空的。\n点「＋ 上传」直接放一张，或「照片生成」让牛牛裁。", 10, MUTED, false, true)
 		empty.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		chat_sticker_grid.add_child(empty)
-		chat_sticker_status.text = "还没有表情 · 从相片做一张"
+		chat_sticker_status.text = "还没有表情 · 上传或照片生成"
 	else:
-		chat_sticker_status.text = "已收 %d 张 · 点一张直接发给牛牛%s" % [files.size(), (" · 只显示最新 60 张" if files.size() > 60 else "")]
+		chat_sticker_status.text = "共 %d 张 · 点小图直接发给牛牛%s" % [files.size(), (" · 只显示最新 60 张" if files.size() > 60 else "")]
+	var rows := 1
+	if not files.is_empty():
+		rows = clampi(ceili(float(shown) / 5.0), 1, 3)
+	_fit_chat_sticker_drawer(rows)
+
+
+func _fit_chat_sticker_drawer(rows: int) -> void:
+	if chat_sticker_scroll_host == null or chat_sticker_panel == null:
+		return
+	var host_h := clampf(float(rows) * 89.0 + 2.0, 89.0, 220.0)
+	chat_sticker_scroll_host.custom_minimum_size = Vector2(0, host_h)
+	var total := 132.0 + host_h
+	chat_sticker_panel.offset_top = -(_safe_bottom() + 68.0 + total)
+	chat_sticker_panel.offset_bottom = -(_safe_bottom() + 68.0)
 
 
 func _open_chat_sticker_drawer() -> void:
 	if chat_sticker_panel == null:
+		print("[表情夹] panel null")
 		return
 	chat_sticker_panel.visible = not chat_sticker_panel.visible
 	if chat_sticker_panel.visible:
@@ -1247,32 +1456,51 @@ func _pick_sticker_source() -> void:
 	file_dlg.popup_centered_ratio(0.82)
 
 
+func _pick_sticker_upload() -> void:
+	_ensure_page("gallery")
+	if file_dlg == null:
+		show_toast("图片选择器还没准备好")
+		return
+	gallery_mode = "sticker_upload"
+	file_dlg.popup_centered_ratio(0.82)
+
+
+func _sticker_context_tags() -> Array:
+	if host == null or not host.has_method("_sticker_tags_from_text"):
+		return ["daily"]
+	var ctx := str(host.last_user_say)
+	if str(host.last_niuniu_say) != "":
+		ctx += " " + str(host.last_niuniu_say)
+	return host._sticker_tags_from_text(ctx)
+
+
 func _make_chat_sticker_from_image(src: String) -> void:
 	if chat_sticker_busy or gallery == null:
 		return
 	chat_sticker_busy = true
-	chat_sticker_status.text = "牛牛正在把这张图折成表情…"
-	await get_tree().process_frame
-	var p: String = gallery.make_sticker(src)
+	if chat_sticker_status:
+		chat_sticker_status.text = "牛牛正在把这张图裁成表情…"
+	gallery.submit_job("sticker_cutout", src, {"mode": "sticker_cutout", "tags": _sticker_context_tags()})
+
+
+func _finish_sticker_job(path: String, meta: Dictionary) -> void:
 	chat_sticker_busy = false
-	if p == "":
-		chat_sticker_status.text = "这张图没读出来，再换一张试试"
-		show_toast("做成表情失败")
+	if path == "":
+		if chat_sticker_status:
+			chat_sticker_status.text = "这张图没读出来，再换一张试试"
+		show_toast("作成表情失败")
 		return
-	if host.has_method("_sticker_write_tags"):
-		var ctx := str(host.last_user_say)
-		if str(host.last_niuniu_say) != "":
-			ctx += " " + str(host.last_niuniu_say)
-		host._sticker_write_tags(p, host._sticker_tags_from_text(ctx))
+	if host != null and host.has_method("_sticker_write_tags"):
+		host._sticker_write_tags(path, meta.get("tags", ["daily"]))
 	if affection:
 		affection.register_sticker()
 		affection.check_achievements()
 	_refresh_chat_stickers()
-	_close_chat_sticker_drawer()
-	show_toast("表情做好了，在表情夹里点它就能发")
-	# 让用户立刻看到新表情：重新打开抽屉并把最新一张放在第一格。
-	chat_sticker_panel.visible = true
-	chat_sticker_status.text = "新表情已收好 · 点第一张发给牛牛"
+	_refresh_stickers()
+	if current_page == "chat":
+		chat_sticker_panel.visible = true
+		chat_sticker_status.text = "新表情已收好 · 点第一张发给牛牛"
+	show_toast("表情已放进牛牛表情包")
 
 
 func _send_sticker_to_chat(path: String) -> void:
@@ -1360,7 +1588,7 @@ func _build_records() -> void:
 	diary_view = Control.new()
 	diary_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	diary_view.offset_top = _safe_top() + 120
-	diary_view.offset_bottom = -PAGE_BOTTOM
+	diary_view.offset_bottom = _page_bottom()
 	records_page.add_child(diary_view)
 	var ds := ScrollContainer.new()
 	ds.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1376,7 +1604,7 @@ func _build_records() -> void:
 	sticker_view = Control.new()
 	sticker_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sticker_view.offset_top = _safe_top() + 120
-	sticker_view.offset_bottom = -PAGE_BOTTOM
+	sticker_view.offset_bottom = _page_bottom()
 	sticker_view.visible = false
 	records_page.add_child(sticker_view)
 	var sv := VBoxContainer.new()
@@ -1398,6 +1626,19 @@ func _build_records() -> void:
 	mk.custom_minimum_size = Vector2(74, 40)
 	mk.pressed.connect(_make_sticker)
 	sticker_tools.add_child(mk)
+	var quick := HBoxContainer.new()
+	quick.add_theme_constant_override("separation", 6)
+	sv.add_child(quick)
+	var upload_btn := _text_button("＋ 上传表情包", true, 36)
+	upload_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	upload_btn.add_theme_font_size_override("font_size", 10)
+	upload_btn.pressed.connect(_pick_sticker_upload)
+	quick.add_child(upload_btn)
+	var photo_btn := _text_button("从照片生成", false, 36)
+	photo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	photo_btn.add_theme_font_size_override("font_size", 10)
+	photo_btn.pressed.connect(_pick_sticker_source)
+	quick.add_child(photo_btn)
 	sticker_status = _label("", 10, MUTED)
 	sv.add_child(sticker_status)
 	var ss := ScrollContainer.new()
@@ -1406,10 +1647,10 @@ func _build_records() -> void:
 	_thin_scroll(ss)
 	sv.add_child(ss)
 	sticker_grid = GridContainer.new()
-	sticker_grid.columns = 3
+	sticker_grid.columns = 5
 	sticker_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sticker_grid.add_theme_constant_override("h_separation", 7)
-	sticker_grid.add_theme_constant_override("v_separation", 7)
+	sticker_grid.add_theme_constant_override("h_separation", 5)
+	sticker_grid.add_theme_constant_override("v_separation", 5)
 	ss.add_child(sticker_grid)
 
 
@@ -1477,7 +1718,7 @@ func _build_profile() -> void:
 
 	var growth_card := _paper_panel(CARD_ALT, 16, 0)
 	col.add_child(growth_card)
-	_add_fold(growth_card)
+	_add_fold(growth_card, true)
 	var gv := VBoxContainer.new()
 	gv.add_theme_constant_override("separation", 6)
 	growth_card.add_child(gv)
@@ -1712,7 +1953,7 @@ func _build_music() -> void:
 	player.offset_top = _safe_top() + 58
 	player.offset_bottom = _safe_top() + 424
 	music_page.add_child(player)
-	_add_fold(player)
+	_add_fold(player, true)
 	var crease := Line2D.new()
 	crease.width = 2.0
 	crease.default_color = Color(0.55, 0.44, 0.30, 0.08)
@@ -1844,7 +2085,7 @@ func _build_music() -> void:
 	search_card.offset_top = _safe_top() + 436
 	search_card.offset_bottom = _safe_top() + 566
 	music_page.add_child(search_card)
-	_add_fold(search_card)
+	_add_fold(search_card, true)
 	var search_v := VBoxContainer.new()
 	search_v.add_theme_constant_override("separation", 5)
 	search_card.add_child(search_v)
@@ -1882,9 +2123,9 @@ func _build_music() -> void:
 	results_card.offset_left = 18
 	results_card.offset_right = -18
 	results_card.offset_top = _safe_top() + 578
-	results_card.offset_bottom = -PAGE_BOTTOM
+	results_card.offset_bottom = _page_bottom()
 	music_page.add_child(results_card)
-	_add_fold(results_card)
+	_add_fold(results_card, true)
 	var rv := VBoxContainer.new()
 	rv.add_theme_constant_override("separation", 5)
 	results_card.add_child(rv)
@@ -2129,7 +2370,7 @@ func _build_achievements() -> void:
 	scroll.offset_left = 18
 	scroll.offset_right = -18
 	scroll.offset_top = _safe_top() + 62
-	scroll.offset_bottom = -PAGE_BOTTOM
+	scroll.offset_bottom = _page_bottom()
 	_thin_scroll(scroll)
 	achievements_page.add_child(scroll)
 	achievements_box = VBoxContainer.new()
@@ -2172,7 +2413,7 @@ func _build_diary_page() -> void:
 	scroll.offset_left = 18
 	scroll.offset_right = -18
 	scroll.offset_top = _safe_top() + 62
-	scroll.offset_bottom = -PAGE_BOTTOM
+	scroll.offset_bottom = _page_bottom()
 	_thin_scroll(scroll)
 	diary_page.add_child(scroll)
 	diary_page_list = VBoxContainer.new()
@@ -2221,7 +2462,7 @@ func _build_gallery() -> void:
 	scroll.offset_left = 16
 	scroll.offset_right = -16
 	scroll.offset_top = _safe_top() + 62
-	scroll.offset_bottom = -96
+	scroll.offset_bottom = _page_bottom()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_thin_scroll(scroll)
 	gallery_page.add_child(scroll)
@@ -2238,8 +2479,8 @@ func _build_gallery() -> void:
 	gallery_selected_actions.anchor_bottom = 1.0
 	gallery_selected_actions.offset_left = 14
 	gallery_selected_actions.offset_right = -14
-	gallery_selected_actions.offset_top = -84
-	gallery_selected_actions.offset_bottom = -12
+	gallery_selected_actions.offset_top = -(_safe_bottom() + 72)
+	gallery_selected_actions.offset_bottom = -_safe_bottom()
 	gallery_selected_actions.visible = false
 	gallery_page.add_child(gallery_selected_actions)
 	var ah := HBoxContainer.new()
@@ -2271,8 +2512,8 @@ func _build_nav() -> void:
 	nav_panel.anchor_bottom = 1.0
 	nav_panel.offset_left = -158
 	nav_panel.offset_right = 158
-	nav_panel.offset_top = -(NAV_BOTTOM + NAV_H)
-	nav_panel.offset_bottom = -NAV_BOTTOM
+	nav_panel.offset_top = -(_safe_bottom() + NAV_H)
+	nav_panel.offset_bottom = -_safe_bottom()
 	nav_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(nav_panel)
 	var row := HBoxContainer.new()
@@ -2403,8 +2644,8 @@ func _build_preview() -> void:
 	preview_gallery_bar.anchor_bottom = 1.0
 	preview_gallery_bar.offset_left = 14
 	preview_gallery_bar.offset_right = -14
-	preview_gallery_bar.offset_top = -84
-	preview_gallery_bar.offset_bottom = -12
+	preview_gallery_bar.offset_top = -(_safe_bottom() + 72)
+	preview_gallery_bar.offset_bottom = -_safe_bottom()
 	preview_gallery_bar.visible = false
 	preview_overlay.add_child(preview_gallery_bar)
 	var pbar := HBoxContainer.new()
@@ -2422,8 +2663,8 @@ func _build_preview() -> void:
 	preview_sticker_bar.anchor_bottom = 1.0
 	preview_sticker_bar.offset_left = 14
 	preview_sticker_bar.offset_right = -14
-	preview_sticker_bar.offset_top = -84
-	preview_sticker_bar.offset_bottom = -12
+	preview_sticker_bar.offset_top = -(_safe_bottom() + 72)
+	preview_sticker_bar.offset_bottom = -_safe_bottom()
 	preview_sticker_bar.visible = false
 	preview_overlay.add_child(preview_sticker_bar)
 	var sbar := HBoxContainer.new()
@@ -2767,40 +3008,38 @@ func _refresh_stickers() -> void:
 		return
 	for c in sticker_grid.get_children():
 		c.queue_free()
-	var dir := ProjectSettings.globalize_path("user://data/stickers")
-	var d := DirAccess.open(dir)
-	if d == null:
-		return
-	var files: Array = []
-	d.list_dir_begin()
-	var f := d.get_next()
-	while f != "":
-		if not d.current_is_dir() and f.to_lower().ends_with(".png"):
-			files.append(dir.path_join(f))
-		f = d.get_next()
-	d.list_dir_end()
-	files.sort()
-	files.reverse()
+	sticker_tiles.clear()
+	var files: Array = gallery.sticker_files() if gallery != null and gallery.has_method("sticker_files") else []
 	for p in files:
+		var thumb := ""
+		if gallery != null and gallery.has_method("sticker_thumb_path"):
+			thumb = str(gallery.sticker_thumb_path(p))
+		if thumb == "" and gallery != null:
+			gallery.queue_sticker_thumb(p)
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(0, 150)
+		b.custom_minimum_size = Vector2(0, 90)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.clip_contents = true
-		b.add_theme_stylebox_override("normal", _style(CARD, 12, LINE, 1, 0))
-		b.add_theme_stylebox_override("hover", _style(CARD_ALT, 12, LINE, 1, 3))
-		b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 12, LINE, 1, 0))
-		var tr := _texture(p, Vector2(0, 0))
-		b.add_child(tr)
+		b.add_theme_stylebox_override("normal", _style(Color(0, 0, 0, 0), 8, Color(0, 0, 0, 0), 0))
+		b.add_theme_stylebox_override("hover", _style(PAPER_DEEP, 8, Color(0, 0, 0, 0), 0))
+		b.add_theme_stylebox_override("pressed", _style(CARD_ALT, 8, Color(0, 0, 0, 0), 0))
+		var tr := TextureRect.new()
+		tr.texture = _texture_from_path(thumb, Vector2(84, 84))
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		tr.offset_left = 5
-		tr.offset_right = -5
-		tr.offset_top = 5
-		tr.offset_bottom = -5
+		tr.offset_left = 2
+		tr.offset_right = -2
+		tr.offset_top = 2
+		tr.offset_bottom = -2
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(tr)
+		sticker_tiles[p] = tr
 		b.pressed.connect(func(): _show_image_preview(p))
 		sticker_grid.add_child(b)
 	if sticker_status:
-		sticker_status.text = "已收藏 %d 张表情 · 生成后会自动进表情夹" % files.size()
+		sticker_status.text = "已收藏 %d 张 · 点一张预览，也可以聊天里直接发给牛牛" % files.size()
 
 
 func _roll_sticker_prompt() -> void:
@@ -4131,19 +4370,25 @@ func _refresh_achievements() -> void:
 			row.add_child(_icon("check", 18, SAGE_DEEP))
 
 
-func _refresh_diary_page() -> void:
+func _refresh_diary_page(full := true) -> void:
 	if diary_page_list == null or make_diary == null:
 		return
-	for c in diary_page_list.get_children():
-		c.queue_free()
+	if full:
+		for c in diary_page_list.get_children():
+			c.queue_free()
+		diary_page_keys.clear()
+		diary_page_shown = 0
+		diary_page_more_btn = null
+	elif diary_page_more_btn != null:
+		diary_page_more_btn.queue_free()
+		diary_page_more_btn = null
 	var entries: Array = make_diary.entries()
 	if entries.is_empty():
 		diary_page_list.add_child(_label("还没有日记。点右上角「写一篇」，或随时写一句「心里话」。", 12, MUTED, false, true))
 		return
 	# 每天只留一篇长日记；「心里话」不按天合并，想写几条就留几条。
 	var seen := {}
-	var shown := 0
-	var has_more := false
+	var eligible: Array = []
 	for e in entries:
 		var source := str(e.get("source", ""))
 		var day_key := str(e.get("date", ""))
@@ -4151,9 +4396,15 @@ func _refresh_diary_page() -> void:
 			if seen.has(day_key):
 				continue
 			seen[day_key] = true
-		if shown >= diary_page_limit:
-			has_more = true
-			break
+		eligible.append(e)
+	var target := mini(diary_page_limit, eligible.size())
+	var from_i := 0 if full else diary_page_shown
+	for i in range(from_i, target):
+		var e: Dictionary = eligible[i]
+		var key := "%s|%s|%s|%s" % [str(e.get("source", "")), str(e.get("date", "")), str(e.get("title", "")), str(e.get("text", "")).hash()]
+		if diary_page_keys.has(key):
+			continue
+		diary_page_keys[key] = true
 		var card := _paper_panel(CARD, 18, 0)
 		_add_fold(card)
 		diary_page_list.add_child(card)
@@ -4168,15 +4419,16 @@ func _refresh_diary_page() -> void:
 		top.add_child(_label(str(e.get("title", "牛牛的日记")), 10, SOFT))
 		v.add_child(top)
 		v.add_child(_label(str(e.get("text", "")), 13, INK, false, true))
-		shown += 1
-	if has_more:
+	diary_page_shown = target
+	if target < eligible.size():
 		var more := _text_button("加载更早的日记", false, 42)
 		more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		more.pressed.connect(func():
 			diary_page_limit += 20
-			_refresh_diary_page()
+			_refresh_diary_page(false)
 		)
 		diary_page_list.add_child(more)
+		diary_page_more_btn = more
 
 
 func _write_diary_now_page() -> void:
@@ -4197,36 +4449,69 @@ func open_gallery(mode := "view") -> void:
 		open_page("gallery")
 
 
-func _refresh_gallery() -> void:
+func _refresh_gallery(full := true) -> void:
 	if gallery_grid == null or gallery == null:
 		return
-	for c in gallery_grid.get_children():
-		c.queue_free()
+	var prev_shown := 0 if full else gallery_shown
+	if full:
+		for c in gallery_grid.get_children():
+			c.queue_free()
+		gallery_tiles.clear()
+		gallery_shown = 0
+		gallery_more_btn = null
+	elif gallery_more_btn != null:
+		gallery_more_btn.queue_free()
+		gallery_more_btn = null
 	var files: Array = gallery.files()
 	gallery_status.text = "收藏 %d 张 · 只存本机" % files.size()
 	if files.is_empty():
 		gallery_status.text = "还没有图片，点右上角「从相册 +」"
 		return
 	var shown := mini(gallery_show_limit, files.size())
-	for i in range(shown):
+	_append_gallery_tiles(files, prev_shown, shown)
+	gallery_shown = shown
+	if files.size() > shown:
+		var more := _text_button("加载更多 · 还有 %d 张" % (files.size() - shown), false, 42)
+		more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		more.pressed.connect(func():
+			gallery_show_limit += 48
+			_refresh_gallery(false)
+		)
+		gallery_grid.add_child(more)
+		gallery_more_btn = more
+
+
+func _append_gallery_tiles(files: Array, from_i: int, to_i: int) -> void:
+	for i in range(from_i, to_i):
+		if i < 0 or i >= files.size():
+			break
 		var f: Dictionary = files[i]
 		var path := str(f["path"])
-		var thumb_path := path
-		if gallery.has_method("thumb_for"):
-			thumb_path = str(gallery.thumb_for(path))
+		if gallery_tiles.has(path):
+			continue
+		var thumb := ""
+		if gallery.has_method("thumb_path"):
+			thumb = str(gallery.thumb_path(path))
+		if thumb == "":
+			gallery.queue_thumb(path)
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(146, 144)
 		b.add_theme_stylebox_override("normal", _style(CARD, 12, LINE, 1, 0))
 		b.add_theme_stylebox_override("hover", _style(CARD_ALT, 12, LINE, 1, 3))
 		b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 12, LINE, 1, 0))
-		var tr := _texture(thumb_path, Vector2(120, 120))
+		var tr := TextureRect.new()
+		tr.texture = _texture_from_path(thumb, Vector2(120, 120))
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		tr.offset_left = 5
 		tr.offset_right = -5
 		tr.offset_top = 5
 		tr.offset_bottom = -5
 		b.add_child(tr)
+		gallery_tiles[path] = tr
 		b.set_meta("path", path)
 		b.pressed.connect(func():
 			gallery_selected = path
@@ -4234,14 +4519,6 @@ func _refresh_gallery() -> void:
 			_show_image_preview(gallery_selected)
 		)
 		gallery_grid.add_child(b)
-	if files.size() > shown:
-		var more := _text_button("加载更多 · 还有 %d 张" % (files.size() - shown), false, 42)
-		more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		more.pressed.connect(func():
-			gallery_show_limit += 48
-			_refresh_gallery()
-		)
-		gallery_grid.add_child(more)
 
 
 func _pick_chat_image() -> void:
@@ -4255,20 +4532,77 @@ func _pick_gallery_file() -> void:
 
 
 func _on_gallery_file(path: String) -> void:
-	var p: String = gallery.add_file(path)
-	if p == "":
-		show_toast("这张图读不出来")
+	if gallery == null:
 		return
-	if gallery_mode == "chat":
-		gallery_selected = p
-		_gallery_look()
+	if gallery_import_busy or chat_sticker_busy:
+		show_toast("上一张还在处理，稍等一下")
+		return
+	if gallery_mode == "sticker_upload":
+		chat_sticker_busy = true
+		if chat_sticker_status:
+			chat_sticker_status.text = "正在上传到牛牛表情包…"
+		if sticker_status:
+			sticker_status.text = "正在上传到牛牛表情包…"
+		gallery.submit_job("sticker_upload", path, {"mode": "sticker_upload", "tags": _sticker_context_tags()})
 		return
 	if gallery_mode == "sticker":
-		_refresh_gallery()
-		_make_chat_sticker_from_image(p)
+		_make_chat_sticker_from_image(path)
 		return
-	_refresh_gallery()
-	show_toast("已放进图片收藏")
+	gallery_import_busy = true
+	if gallery_status:
+		gallery_status.text = "正在导入图片…"
+	gallery.submit_job("gallery_add", path, {"mode": gallery_mode})
+
+
+func _poll_image_jobs() -> void:
+	if gallery == null or not gallery.has_method("poll_results"):
+		return
+	var results: Array = gallery.poll_results()
+	for r in results:
+		var kind := str(r.get("kind", ""))
+		var ok := bool(r.get("ok", false))
+		var meta: Dictionary = r.get("meta", {})
+		var path := str(r.get("path", ""))
+		if kind == "thumb_backfill":
+			if ok:
+				var tr: TextureRect = gallery_tiles.get(path, null)
+				if tr:
+					tr.texture = _texture_from_path(str(r.get("thumb", "")), Vector2(120, 120))
+			continue
+		if kind == "sticker_thumb":
+			if ok:
+				var tex := _texture_from_path(str(r.get("thumb", "")), Vector2(80, 80))
+				var ctr: TextureRect = chat_sticker_tiles.get(path, null)
+				if ctr:
+					ctr.texture = tex
+				var rtr: TextureRect = sticker_tiles.get(path, null)
+				if rtr:
+					rtr.texture = tex
+			continue
+		if kind == "gallery_add":
+			gallery_import_busy = false
+			if not ok:
+				if gallery_status:
+					gallery_status.text = "导入失败，换一张试试"
+				show_toast("这张图读不出来")
+				continue
+			if str(meta.get("mode", "")) == "chat":
+				gallery_selected = path
+				_gallery_look()
+				show_toast("图片已选好，发给牛牛看看")
+			else:
+				_refresh_gallery()
+				show_toast("已放进图片收藏")
+			continue
+		if kind == "sticker_upload" or kind == "sticker_cutout":
+			if ok:
+				_finish_sticker_job(path, meta)
+			else:
+				chat_sticker_busy = false
+				if chat_sticker_status:
+					chat_sticker_status.text = "这张图没读出来，再换一张试试"
+				show_toast("表情处理失败")
+			_refresh_stickers()
 
 
 func _gallery_look() -> void:
@@ -4298,19 +4632,15 @@ func _gallery_look() -> void:
 func _gallery_make() -> void:
 	if gallery_selected == "" or gallery == null:
 		return
-	var p: String = gallery.make_sticker(gallery_selected)
-	if p == "":
-		show_toast("做成表情失败")
+	if gallery_import_busy or chat_sticker_busy:
+		show_toast("上一张还在处理，稍等一下")
 		return
+	chat_sticker_busy = true
 	preview_overlay.visible = false
 	preview_gallery_bar.visible = false
 	preview_sticker_bar.visible = false
-	if affection:
-		affection.register_sticker()
-	_refresh_gallery()
-	if chat_sticker_grid:
-		_refresh_chat_stickers()
-	show_toast("做成表情啦，聊天表情夹里点它就能发")
+	gallery.submit_job("sticker_cutout", gallery_selected, {"mode": "sticker_cutout", "tags": ["daily"]})
+	show_toast("牛牛正在把这张图裁成表情…")
 
 
 func _gallery_delete() -> void:
@@ -4337,6 +4667,8 @@ func _delete_preview_sticker() -> void:
 	preview_gallery_bar.visible = false
 	preview_sticker_bar.visible = false
 	_refresh_stickers()
+	if chat_sticker_grid:
+		_refresh_chat_stickers()
 	show_toast("已删除这张表情")
 
 
@@ -4633,6 +4965,7 @@ func tick(delta: float) -> void:
 	if _ui_tick_acc < 0.1:
 		return
 	_ui_tick_acc = 0.0
+	_poll_image_jobs()
 	if music_page and music_page.visible:
 		_music_tick()
 	if current_page == "profile" and Time.get_ticks_msec() - _last_profile_refresh > 1500:
@@ -4662,8 +4995,8 @@ func _update_chat_keyboard() -> void:
 	_last_keyboard_h = kb
 	var composer_h := 78.0 + (40.0 if chat_pic_row and chat_pic_row.visible else 0.0)
 	chat_composer.offset_top = -composer_h - kb
-	chat_composer.offset_bottom = -14.0 - kb
-	chat_scroll.offset_bottom = -92.0 - kb - (40.0 if chat_pic_row and chat_pic_row.visible else 0.0)
+	chat_composer.offset_bottom = -(_safe_bottom() + 1.0) - kb
+	chat_scroll.offset_bottom = -(_safe_bottom() + 82.0) - kb - (40.0 if chat_pic_row and chat_pic_row.visible else 0.0)
 	if kb > 0.0:
 		host._chat_scroll_bottom.call_deferred()
 
