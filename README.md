@@ -5,17 +5,17 @@
 - 工程根目录：`F:\牛牛手机版`
 - Godot：4.7.2 stable
 - 包名：`com.niuniu.companion`
-- 当前构建：`build/niuniu.apk`（v4.1.6「紧凑表情包 + 纸艺增强版」）
-- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.6.apk`
-- 版本：versionCode 11 / versionName 4.1.6
-- APK：116,597,801 bytes，SHA256 `0206DAE2E859C04C3947F15F6669FACA7C87A75C62FAEC1E1F16D1BC427967CB`
+- 当前构建：`build/niuniu.apk`（v4.1.7「稳定性 + 列表性能版」）
+- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.7.apk`
+- 版本：versionCode 12 / versionName 4.1.7
+- APK：116,601,897 bytes，SHA256 `5381A60879E065C05439C6DFC6D82A26C506F6CF6DB71045BC30E5FB5677DBBC`
 - 数据保留：`package/retain_data_on_uninstall=true`，更新同包名 + 同签名会保留 `user://data/`；卸载时 Android 10+ 会提供“保留应用数据”选项
 - 设计分辨率：540×960，竖屏，`canvas_items` + `expand`
 - 渲染：GL Compatibility，保证模拟器和中低端手机能跑
 
 > ⚠️ 构建说明：按用户要求，`assets/default_keys.cfg` 已打进 APK，用于首次启动自动填 Key；这意味着 APK 里能提取到 Key。**仅限自用，不要公开发布或发给别人**。若要公开分发，先清空 seed 文件并改成让用户自己填 Key。
 >
-> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。本地已生成 `build/niuniu-v4.1.6-nokey.apk` 并清空 `api_key` / `agnes_key`，116,597,801 bytes，SHA256 `43F3CEFA59B574B87669B6B15B2DC9BA1209F2C0A47AC7FC771ADB7D1ECC74CB`；安装后需在设置里填 Key。本地自用完整版是上面的 116,597,801 bytes / `0206...`。
+> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。本地已生成 `build/niuniu-v4.1.7-nokey.apk` 并清空 `api_key` / `agnes_key`，116,601,897 bytes，SHA256 `F53EDB0BAE68F312120AF73F3E8291B2DCF5720680776B6E8464266593C24E8A`；安装后需在设置里填 Key。本地自用完整版是上面的 116,601,897 bytes / `5381...`。
 
 ---
 
@@ -25,11 +25,11 @@
 
 | 范围 | 文件数 | 物理行 | 有效代码 |
 |---|---:|---:|---:|
-| 全部 GDScript | 61 | 22,892 | 20,028 |
-| 手机模块 `scripts/mobile/` | 12 | 7,991 | 7,002 |
-| 其中主 UI `mobile_ui.gd` | 1 | 5,103 | — |
-| 图片收藏/表情 `gallery.gd` | 1 | 562 | — |
-| 主题配置 `paper_theme.gd` | 1 | 29 | — |
+| 全部 GDScript | 61 | 23,025 | 20,146 |
+| 手机模块 `scripts/mobile/` | 12 | 8,124 | 7,120 |
+| 其中主 UI `mobile_ui.gd` | 1 | 5,206 | 4,669 |
+| 图片收藏/表情 `gallery.gd` | 1 | 592 | 509 |
+| 主题配置 `paper_theme.gd` | 1 | 29 | 25 |
 
 说明：3D 模型、动画、聊天/日记/表情/音乐/设置大部分从 PC 工程复制复用；本轮在复用之上重写了手机页面层，并新增亲密值、商店、主动找、牛牛日记、图片收藏、表情模板等移动模块。
 
@@ -84,11 +84,11 @@ $env:ANDROID_SDK_ROOT='F:\AndroidBuild\sdk'
 当前 APK：
 
 - `build/niuniu.apk`
-- 116,597,801 bytes
-- SHA256：`0206DAE2E859C04C3947F15F6669FACA7C87A75C62FAEC1E1F16D1BC427967CB`
-- versionCode 11 / versionName 4.1.6；含 arm64-v8a / armeabi-v7a / x86_64
-- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.6.apk`（同 hash）
-- 本轮把 `build/` 加入 `.gdignore`，构建不再把截图素材打进 APK；包体从 126.4 MB 降到 116.5 MB。
+- 116,601,897 bytes
+- SHA256：`5381A60879E065C05439C6DFC6D82A26C506F6CF6DB71045BC30E5FB5677DBBC`
+- versionCode 12 / versionName 4.1.7；含 arm64-v8a / armeabi-v7a / x86_64
+- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.7.apk`（同 hash）
+- 本轮把 `build/` 加入 `.gdignore`，构建不再把截图素材打进 APK；v4.1.7 在 v4.1.6 基础上继续清理列表重建和图片解码峰值。
 
 ---
 
@@ -208,6 +208,36 @@ PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建
 ---
 
 ## 9. 变更记录
+
+### 2026-12-07 v4.1.7 稳定性修复 / 列表局部刷新 / 图片内存上限
+
+按新一轮审查报告择要吸收，优先修真机稳定性、触摸/键盘交互、异步竞态和内存峰值；没有推翻现有布局和 3D 牛牛。
+
+- **聊天选图不再闪退**：`_pick_chat_image()` 先懒加载图库页并检查 `file_dlg`；修复从首页直接进聊天、图库尚未构建时点图片按钮导致的原生崩溃（实测 MuMu Android 12 曾复现一次 SIGSEGV，修复后可正常打开系统相册并返回待发送缩略图）。
+- **音乐搜索竞态**：`_music_search_busy` 现在保持到酷我 3 页 / B 站 3 页全部 `await` 结束才释放，连续点击搜索不会再有两条流程同时写 `_music_results_data`。
+- **下载进度条悬空引用**：队列/本地列表重建前用 `_prune_music_dl_rows()` 清掉已释放的 `ProgressBar` 引用；`_set_music_download_row()` 改用 `is_instance_valid()`，不再访问已 `queue_free()` 的控件。
+- **切歌/收藏局部刷新**：`_music_row()` 给行写入 `song_data` / `bookmark` / `fav_btn` 元数据；`_on_music_track()` 和 `_toggle_music_fav()` 只更新现有行的底色、书签和红心，不再整表销毁重建几千个 Control 节点。
+- **触摸双触发**：`_unhandled_input()` 忽略 `InputEventMouse.device == -1` 的合成鼠标事件，避免同一根手指同时走 `ScreenDrag` 和 `MouseMotion` 导致模型转速翻倍。
+- **键盘与图片栏**：`_update_chat_keyboard()` 改按纵向 `root.size.y / win_h` 换算软键盘高度；图片栏显隐统一走带 `force` 的重算，保留当前 `-kb`，同时重算 `chat_scroll` 底部。
+- **路由与空引用**：`open_page()` 对未知 key 回退首页，删除永远为假的 `diary` 死分支；`profile` 的 `affection.notify_on`、摸摸后的 `check_achievements()` 等补判空；`_save_settings()` / `sync_from_cfg()` 只在有 Key 时显示绿色，并区分“Agnes 优先 / DeepSeek / 待配置”。
+- **图片内存**：`gallery.gd` 新增 `load_image_path()`，支持 `content://` / `%2F` 路径用 `FileAccess.get_file_as_bytes()` + `load_png/jpg/webp_from_buffer` 解码；图库、表情、缩略图、聊天发图和大图预览统一走这个入口。预览/发图最长边限制 1600（表情 512），避免 4000×3000 原图约 48 MB 像素缓冲直接进主线程。
+- **纹理缓存**：`_tex_cache` 超过 200 项时不再整表 `clear()`，改为淘汰最早的四分之一，避免跨阈值整屏缩略图重新 I/O、缩放、上传。
+- **表情管理页限流**：记录页表情包最多显示最近 120 张（聊天抽屉仍 60 张），超出时状态栏提示，不再单帧建上千个按钮。
+- **后台动画**：`_music_spin()` 只在音乐页可见时创建无限循环 Tween；离开音乐页或回首页时 kill，隐藏页不再每帧改专辑图 rotation。
+- **小卖部安全区**：底部结算栏的 `offset_top` / `offset_bottom` 统一加 `_safe_bottom()`，手势条/三键导航不再压住投喂按钮。
+
+**实测（MuMu Android 12，1080×1920）**
+
+- `versionCode 12 / versionName 4.1.7` 安装成功，启动无 `SCRIPT ERROR` / `Parse Error`。
+- 首页、聊天、图片按钮 → 系统相册 → 选图 → 返回聊天显示待发送缩略图、图片栏 + 输入框排版正常。
+- 音乐搜索「轻音乐」返回酷我 3 页、去重 283 首；点第一首播放成功，列表只局部刷新高亮，未整表重建。
+- 截图：`F:\桌宠开发记录\v414_sticker\v417_home2.png`、`v417_chat_pic.png`、`v417_keyboard_pic2.png`、`v417_music_search.png`、`v417_music_play3.png`。
+
+**构建**
+
+- 完整包：`build/牛牛伴生版_性能优化版_v4.1.7.apk`，116,601,897 bytes，SHA256 `5381A60879E065C05439C6DFC6D82A26C506F6CF6DB71045BC30E5FB5677DBBC`。
+- 无 Key 包：`build/niuniu-v4.1.7-nokey.apk`，同尺寸，SHA256 `F53EDB0BAE68F312120AF73F3E8291B2DCF5720680776B6E8464266593C24E8A`；已检查 APK 内 `assets/assets/default_keys.cfg` 的 `api_key=""` / `agnes_key=""`，导出后完整配置已还原。
+- 代码规模：61 个 GDScript / 23,025 物理行 / 20,146 有效；`scripts/mobile/` 12 文件 / 8,124 行 / 7,120 有效；`mobile_ui.gd` 5,206 行；`gallery.gd` 592 行。
 
 ### 2026-12-07 v4.1.6 紧凑表情包 / 后台图片 / 3D 页面门控 / 纸艺增强
 

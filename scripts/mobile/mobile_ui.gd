@@ -385,8 +385,10 @@ func sync_from_cfg() -> void:
 	if set_model_now:
 		set_model_now.text = _model_now_text()
 	if profile_ready_label:
-		var ready: bool = host.agnes_key.strip_edges() != "" or host.api_key.strip_edges() != ""
-		profile_ready_label.text = "已就绪 · Agnes 优先" if ready else "待配置"
+		var has_ag: bool = host.agnes_key.strip_edges() != ""
+		var has_ds: bool = host.api_key.strip_edges() != ""
+		var ready: bool = has_ag or has_ds
+		profile_ready_label.text = ("已就绪 · Agnes 优先" if has_ag else "已就绪 · DeepSeek") if ready else "待配置"
 		profile_ready_label.add_theme_color_override("font_color", SAGE_DEEP if ready else ACCENT)
 	if profile_mood_label:
 		profile_mood_label.text = _mood_text()
@@ -794,6 +796,26 @@ func _texture(path: String, size: Vector2) -> TextureRect:
 	return tr
 
 
+func _load_bounded_image(path: String, max_side := 1600) -> Image:
+	if path == "":
+		return null
+	var img: Image = null
+	if ResourceLoader.exists(path):
+		var tex := load(path) as Texture2D
+		if tex != null:
+			img = tex.get_image()
+	elif gallery != null and gallery.has_method("load_image_path"):
+		img = gallery.load_image_path(path, max_side)
+	else:
+		img = Image.load_from_file(path)
+	if img == null or img.is_empty():
+		return null
+	if max_side > 0 and maxi(img.get_width(), img.get_height()) > max_side:
+		var k := float(max_side) / float(maxi(img.get_width(), img.get_height()))
+		img.resize(maxi(1, int(round(img.get_width() * k))), maxi(1, int(round(img.get_height() * k))), Image.INTERPOLATE_BILINEAR)
+	return img
+
+
 func _texture_from_path(path: String, size: Vector2) -> Texture2D:
 	if path == "":
 		return null
@@ -807,20 +829,20 @@ func _texture_from_path(path: String, size: Vector2) -> Texture2D:
 	if not FileAccess.file_exists(path):
 		return null
 	# 相册收藏拷到 user:// 后是普通绝对路径，ResourceLoader 不认，直接读图片。
-	var img := Image.load_from_file(path)
+	var max_side := 0
+	if size.x > 0.0 or size.y > 0.0:
+		max_side = maxi(1, int(maxf(size.x, size.y) * 2.0))
+	var img := _load_bounded_image(path, max_side)
 	if img == null or img.is_empty():
 		return null
-	# 只按显示尺寸的 2 倍解码，避免 120×120 缩略图背后挂一张 4000px 原图。
-	# size 为 0 时表示“让控件自己撑满”，例如表情网格，不做降采样。
-	if size.x > 0.0 or size.y > 0.0:
-		var max_side := maxi(1, int(maxf(size.x, size.y) * 2.0))
-		if maxi(img.get_width(), img.get_height()) > max_side:
-			var scale := float(max_side) / float(maxi(img.get_width(), img.get_height()))
-			img.resize(maxi(1, int(round(img.get_width() * scale))), maxi(1, int(round(img.get_height() * scale))), Image.INTERPOLATE_BILINEAR)
 	var tex := ImageTexture.create_from_image(img)
 	_tex_cache[key] = tex
 	if _tex_cache.size() > 200:
-		_tex_cache.clear()
+		# 超阈值只淘汰最早的四分之一，避免整屏缩略图同时失效后重新 I/O + 缩放。
+		var old_keys := _tex_cache.keys()
+		var drop := maxi(1, int(old_keys.size() * 0.25))
+		for i in range(drop):
+			_tex_cache.erase(old_keys[i])
 		_tex_cache[key] = tex
 	return tex
 
@@ -1221,7 +1243,8 @@ func _build_chat() -> void:
 	chat_pic_row.visible = false
 	chat_pic_row.add_theme_constant_override("separation", 7)
 	chat_pic_row.visibility_changed.connect(func():
-		chat_composer.offset_top = -138 if chat_pic_row.visible else -78
+		# 统一走键盘重算：保留当前软键盘高度，同时把输入框和消息列表一起上移。
+		call_deferred("_update_chat_keyboard", true)
 	)
 	cv.add_child(chat_pic_row)
 	chat_pic_tex = TextureRect.new()
@@ -1515,7 +1538,7 @@ func _send_sticker_to_chat(path: String) -> void:
 		preview_overlay.visible = false
 		preview_gallery_bar.visible = false
 		preview_sticker_bar.visible = false
-	var img := Image.load_from_file(path)
+	var img := _load_bounded_image(path, 512)
 	if img == null or img.is_empty():
 		show_toast("这张表情读不出来")
 		return
@@ -2261,8 +2284,8 @@ func _build_shop() -> void:
 	settle.anchor_bottom = 1.0
 	settle.offset_left = 4
 	settle.offset_right = -4
-	settle.offset_top = -94
-	settle.offset_bottom = -12
+	settle.offset_top = -(_safe_bottom() + 94)
+	settle.offset_bottom = -(_safe_bottom() + 12)
 	shop_page.add_child(settle)
 	var sh := HBoxContainer.new()
 	sh.add_theme_constant_override("separation", 8)
@@ -2756,7 +2779,8 @@ func _pet_action() -> void:
 	if growth:
 		growth.apply_pet_event()
 	host._pet_part("head")
-	affection.check_achievements()
+	if affection:
+		affection.check_achievements()
 	_update_home_copy()
 	show_toast("摸摸 · 好感 +3，牛牛币 +1")
 
@@ -3010,7 +3034,10 @@ func _refresh_stickers() -> void:
 		c.queue_free()
 	sticker_tiles.clear()
 	var files: Array = gallery.sticker_files() if gallery != null and gallery.has_method("sticker_files") else []
-	for p in files:
+	# 和聊天抽屉一样做上限，避免表情攒到几百张时切标签单帧建上千个按钮。
+	var shown := mini(files.size(), 120)
+	for i in range(shown):
+		var p := str(files[i])
 		var thumb := ""
 		if gallery != null and gallery.has_method("sticker_thumb_path"):
 			thumb = str(gallery.sticker_thumb_path(p))
@@ -3039,7 +3066,10 @@ func _refresh_stickers() -> void:
 		b.pressed.connect(func(): _show_image_preview(p))
 		sticker_grid.add_child(b)
 	if sticker_status:
-		sticker_status.text = "已收藏 %d 张 · 点一张预览，也可以聊天里直接发给牛牛" % files.size()
+		sticker_status.text = "已收藏 %d 张%s · 点一张预览，也可以聊天里直接发给牛牛" % [
+			files.size(),
+			(" · 当前显示最近 %d 张" % shown) if files.size() > shown else ""
+		]
 
 
 func _roll_sticker_prompt() -> void:
@@ -3079,6 +3109,8 @@ func _make_sticker() -> void:
 	sticker_status.text = "牛牛正在折一张新表情…"
 	show_toast("表情包生成中 · 牛牛币 +8")
 	await get_tree().create_timer(6.0).timeout
+	if not is_inside_tree():
+		return
 	_refresh_stickers()
 
 
@@ -3100,6 +3132,8 @@ func _write_diary_now() -> void:
 		diary_page_status.text = "牛牛正在写，等它一会儿…"
 		show_toast("牛牛在写日记")
 		await get_tree().create_timer(8.0).timeout
+		if not is_inside_tree():
+			return
 	else:
 		var e: Dictionary = make_diary.write_local(true)
 		if not e.is_empty() and affection:
@@ -3302,9 +3336,13 @@ func _save_settings() -> void:
 	host.agnes_text_model = set_agnes_text.text.strip_edges() if set_agnes_text.text.strip_edges() != "" else "agnes-3.0-flash"
 	host.agnes_image_model = set_agnes_image.text.strip_edges() if set_agnes_image.text.strip_edges() != "" else "agnes-image-2.5-flash"
 	host._save_cfg_now()
-	set_status.text = "已保存 · 默认走 Agnes，失败自动回退 DeepSeek"
-	profile_ready_label.text = "已就绪 · Agnes 优先" if host.agnes_key.strip_edges() != "" else ("已就绪 · DeepSeek" if host.api_key.strip_edges() != "" else "待配置")
-	profile_ready_label.add_theme_color_override("font_color", SAGE_DEEP)
+	var has_ag: bool = host.agnes_key.strip_edges() != ""
+	var has_ds: bool = host.api_key.strip_edges() != ""
+	var ready: bool = has_ag or has_ds
+	set_status.text = ("已保存 · 默认走 Agnes，失败自动回退 DeepSeek" if has_ag else ("已保存 · 使用 DeepSeek" if has_ds else "已保存 · 还没填 Key，暂时只能本地聊天"))
+	if profile_ready_label:
+		profile_ready_label.text = ("已就绪 · Agnes 优先" if has_ag else "已就绪 · DeepSeek") if ready else "待配置"
+		profile_ready_label.add_theme_color_override("font_color", SAGE_DEEP if ready else ACCENT)
 	set_model_now.text = _model_now_text()
 	show_toast("配置已保存")
 
@@ -3420,8 +3458,7 @@ func _on_music_track(title: String, artist: String) -> void:
 	music_anim_name = title
 	music_anim_src = src
 	_refresh_music_queue()
-	if music_tab == "results":
-		_refresh_music_results()
+	_refresh_music_row_state()
 
 
 func _on_music_state(playing: bool) -> void:
@@ -3441,6 +3478,11 @@ func _on_music_state(playing: bool) -> void:
 
 func _music_spin(playing: bool) -> void:
 	if music_album_art == null:
+		return
+	if current_page != "music":
+		if music_spin_tween:
+			music_spin_tween.kill()
+			music_spin_tween = null
 		return
 	if music_spin_tween:
 		music_spin_tween.kill()
@@ -3511,12 +3553,10 @@ func _music_search_now() -> void:
 	_reset_music_results(all)
 	if music_results_scroll:
 		music_results_scroll.scroll_vertical = 0
-	_music_search_busy = false
 	if OS.has_feature("mobile"):
 		# 一页 100 首经常只去重出 80 多首，用户会觉得“搜不全”；
 		# 手机端继续翻 2 页，来源仍标在每行。翻页只追加新行，不重建已有列表。
 		music_status.text = "酷我第 1 页 %d 首 · 去重后 %d 首" % [kuwo.size(), all.size()]
-		_music_search_busy = true
 		for page in [1, 2]:
 			var more: Array = await host.music.search(q, 100, page)
 			if more.is_empty():
@@ -3536,6 +3576,7 @@ func _music_search_now() -> void:
 	var added23 := _append_music_results(bili2)
 	added23.append_array(_append_music_results(bili3))
 	_enqueue_music_rows(added23)
+	_music_search_busy = false
 	music_status.text = "B站 %d 首 · 酷我 %d 首 · 去重后 %d 首" % [bili1.size() + bili2.size() + bili3.size(), kuwo.size(), _music_results_data.size()]
 
 
@@ -3672,8 +3713,31 @@ func _toggle_music_fav(song: Dictionary) -> void:
 	if f:
 		f.store_string(JSON.stringify(music_favs))
 		f.close()
-	_refresh_music_results()
-	_refresh_music_queue()
+	_refresh_music_row_state()
+
+
+func _refresh_music_row_state() -> void:
+	# 切歌/收藏只改现有行的书签、底色和红心，不再把几千个节点整表重建。
+	for box in [music_results, music_queue, music_local]:
+		if box == null:
+			continue
+		for row in box.get_children():
+			if not row.has_meta("song_data"):
+				continue
+			var song: Dictionary = row.get_meta("song_data")
+			var src := str(song.get("src", "kuwo"))
+			var now := str(song.get("name", "")) == music_anim_name and (music_anim_src == "" or src == music_anim_src)
+			row.add_theme_stylebox_override("panel", _style(CARD_ALT if now else CARD, 12, LINE, 1, 0))
+			var bm = row.get_meta("bookmark")
+			if bm != null and is_instance_valid(bm):
+				bm.visible = now
+			var fav = row.get_meta("fav_btn")
+			if fav != null and is_instance_valid(fav):
+				var fav_color: Color = CLAY if _is_music_fav(song) else SOFT
+				var ic = fav.get_meta("icon_control")
+				if ic != null and is_instance_valid(ic):
+					ic.setup("heart", fav_color, 1.7)
+				fav.tooltip_text = "取消收藏" if _is_music_fav(song) else "收藏"
 
 
 func _load_music_favs() -> void:
@@ -3774,6 +3838,9 @@ func _music_row(song: Dictionary, index: int, list: Array, mode := "results") ->
 	fav.tooltip_text = "取消收藏" if _is_music_fav(song) else "收藏"
 	fav.pressed.connect(func(): _toggle_music_fav(song))
 	h.add_child(fav)
+	row.set_meta("song_data", song.duplicate(true))
+	row.set_meta("bookmark", bookmark)
+	row.set_meta("fav_btn", fav)
 	if mode == "local":
 		h.add_child(_icon("check", 13, SAGE_DEEP))
 		var del := _icon_btn("close", 26, Color(0, 0, 0, 0), MUTED, 999)
@@ -3887,10 +3954,19 @@ func _music_build_step(gen: int) -> void:
 
 func _set_music_download_row(dl_key: String, pct: float) -> void:
 	var tape = _music_dl_rows.get(dl_key)
-	if tape:
+	if tape != null and is_instance_valid(tape):
 		tape.visible = pct >= 0.0 and pct < 100.0
 		if pct >= 0.0:
 			tape.value = pct
+	else:
+		_music_dl_rows.erase(dl_key)
+
+
+func _prune_music_dl_rows() -> void:
+	for k in _music_dl_rows.keys():
+		var tape = _music_dl_rows[k]
+		if tape == null or not is_instance_valid(tape):
+			_music_dl_rows.erase(k)
 
 
 func _play_search_song(song: Dictionary) -> void:
@@ -3923,6 +3999,7 @@ func _on_music_download_progress(rid: String, pct: float) -> void:
 func _refresh_music_queue() -> void:
 	if music_queue == null or host.music == null:
 		return
+	_prune_music_dl_rows()
 	for c in music_queue.get_children():
 		c.queue_free()
 	var pl: Array = host.music.playlist
@@ -3937,6 +4014,7 @@ func _refresh_music_queue() -> void:
 func _refresh_music_local() -> void:
 	if music_local == null or host.music == null:
 		return
+	_prune_music_dl_rows()
 	for c in music_local.get_children():
 		c.queue_free()
 	var files: Array = host.music.local_files(host.music.download_dir())
@@ -4001,6 +4079,8 @@ func _shop_cat_button(cat: String) -> Button:
 
 
 func _update_shop_copy(rebuild_grid := false) -> void:
+	if shop == null:
+		return
 	if shop_balance and affection:
 		shop_balance.text = "🪙 %d" % affection.coins
 	if shop_hint and affection:
@@ -4523,11 +4603,20 @@ func _append_gallery_tiles(files: Array, from_i: int, to_i: int) -> void:
 
 func _pick_chat_image() -> void:
 	# 聊天里的图片按钮直接选相册，不再先跳到“图片收藏”中转。
+	_ensure_page("gallery")
+	if file_dlg == null:
+		show_toast("图片选择器还没准备好")
+		return
 	gallery_mode = "chat"
 	_pick_gallery_file()
 
 
 func _pick_gallery_file() -> void:
+	if file_dlg == null:
+		_ensure_page("gallery")
+	if file_dlg == null:
+		show_toast("图片选择器还没准备好")
+		return
 	file_dlg.popup_centered_ratio(0.82)
 
 
@@ -4608,7 +4697,7 @@ func _poll_image_jobs() -> void:
 func _gallery_look() -> void:
 	if gallery_selected == "":
 		return
-	var img := Image.load_from_file(gallery_selected)
+	var img := _load_bounded_image(gallery_selected, 1600)
 	if img == null or img.is_empty():
 		return
 	preview_overlay.visible = false
@@ -4675,9 +4764,11 @@ func _delete_preview_sticker() -> void:
 func _show_image_preview(path: String) -> void:
 	if preview_tex == null or path == "":
 		return
-	var tex := load(path) if ResourceLoader.exists(path) else null
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
 	if tex == null:
-		var img := Image.load_from_file(path)
+		var img := _load_bounded_image(path, 1600)
 		if img != null and not img.is_empty():
 			tex = ImageTexture.create_from_image(img)
 	preview_tex.texture = tex
@@ -4742,8 +4833,10 @@ func open_page(key: String, from_back := false) -> void:
 	elif page_key == "stickers":
 		page_key = "records"
 		record_tab_override = "stickers"
-	elif page_key == "diary" and key != "diary":
-		page_key = "diary"
+	var allowed := ["home", "", "chat", "records", "profile", "music", "shop", "signin", "achievements", "diary", "gallery"]
+	if allowed.find(page_key) < 0:
+		# 未知页面直接回首页；否则会出现“首页可见但底栏被隐藏”的假死状态。
+		page_key = "home"
 	if page_key == "home" or page_key == "":
 		_close_chat_sticker_drawer()
 		page_stack.clear()
@@ -4759,6 +4852,8 @@ func open_page(key: String, from_back := false) -> void:
 		_switch_record_tab(record_tab_override)
 	page_open = true
 	current_page = page_key
+	if page_key != "music":
+		_music_spin(false)
 	for p in [home_page, chat_page, records_page, profile_page, music_page, shop_page, signin_page, achievements_page, diary_page, gallery_page]:
 		if p:
 			p.visible = false
@@ -4781,7 +4876,8 @@ func open_page(key: String, from_back := false) -> void:
 			nav_on = true
 			sync_from_cfg()
 			_refresh_log()
-			notify_check.button_pressed = affection.notify_on
+			if affection:
+				notify_check.button_pressed = affection.notify_on
 			_sync_poke_freq_buttons()
 		"music":
 			target = music_page
@@ -4843,6 +4939,7 @@ func close_page() -> void:
 func _go_home() -> void:
 	page_open = false
 	current_page = ""
+	_music_spin(false)
 	_close_chat_sticker_drawer()
 	for p in [chat_page, records_page, profile_page, music_page, shop_page, signin_page, achievements_page, diary_page, gallery_page]:
 		if p:
@@ -4981,29 +5078,35 @@ func tick(delta: float) -> void:
 		_update_home_copy()
 
 
-func _update_chat_keyboard() -> void:
+func _update_chat_keyboard(force := false) -> void:
 	if chat_composer == null or chat_scroll == null:
 		return
 	var kb := 0.0
 	if OS.has_feature("mobile"):
 		var kh := DisplayServer.virtual_keyboard_get_height()
 		if kh > 0:
-			var win_w := maxi(1, DisplayServer.window_get_size().x)
-			kb = float(kh) * root.size.x / float(win_w)
-	if is_equal_approx(kb, _last_keyboard_h):
+			var win_size := DisplayServer.window_get_size()
+			var win_h := maxi(1, win_size.y)
+			kb = float(kh) * root.size.y / float(win_h)
+	if is_equal_approx(kb, _last_keyboard_h) and not force:
 		return
 	_last_keyboard_h = kb
-	var composer_h := 78.0 + (40.0 if chat_pic_row and chat_pic_row.visible else 0.0)
+	var pic_active := chat_pic_row != null and chat_pic_row.visible
+	var composer_h := 78.0 + (40.0 if pic_active else 0.0)
 	chat_composer.offset_top = -composer_h - kb
 	chat_composer.offset_bottom = -(_safe_bottom() + 1.0) - kb
-	chat_scroll.offset_bottom = -(_safe_bottom() + 82.0) - kb - (40.0 if chat_pic_row and chat_pic_row.visible else 0.0)
-	if kb > 0.0:
-		host._chat_scroll_bottom.call_deferred()
+	chat_scroll.offset_bottom = -(_safe_bottom() + 82.0) - kb - (40.0 if pic_active else 0.0)
+	# 图片栏显隐时高度没变也会走到这里，必须强制让消息列表重新贴底。
+	host._chat_scroll_bottom.call_deferred()
 
 
 # ── 3D 拖拽旋转 / 返回键 ─────────────────────────────────
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouse and event.device == -1:
+		# Godot 在触屏上会额外合成 device == -1 的鼠标事件；同一根手指
+		# 会同时触发 ScreenDrag 和 MouseMotion，导致旋转速度翻倍。
+		return
 	if preview_overlay and preview_overlay.visible:
 		return
 	if page_open and current_page != "chat":

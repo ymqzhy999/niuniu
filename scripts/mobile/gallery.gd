@@ -93,7 +93,7 @@ func _run_job(job: Dictionary) -> Dictionary:
 	var meta: Dictionary = job.get("meta", {})
 	var res := {"id": int(job.get("id", 0)), "kind": kind, "ok": false, "path": "", "thumb": "", "error": "", "meta": meta}
 	if kind == "gallery_add":
-		var img := Image.load_from_file(src)
+		var img := load_image_path(src, 0)
 		if img == null or img.is_empty():
 			res["error"] = "unreadable"
 			return res
@@ -109,7 +109,7 @@ func _run_job(job: Dictionary) -> Dictionary:
 		res["thumb"] = thumb_path(out)
 		return res
 	if kind == "sticker_upload" or kind == "sticker_cutout":
-		var img2 := Image.load_from_file(src)
+		var img2 := load_image_path(src, 0)
 		if img2 == null or img2.is_empty():
 			res["error"] = "unreadable"
 			return res
@@ -136,7 +136,7 @@ func _run_job(job: Dictionary) -> Dictionary:
 		res["thumb"] = sticker_thumb_path(out2)
 		return res
 	if kind == "thumb_backfill":
-		var img3 := Image.load_from_file(src)
+		var img3 := load_image_path(src, 0)
 		if img3 == null or img3.is_empty():
 			res["error"] = "unreadable"
 			return res
@@ -146,7 +146,7 @@ func _run_job(job: Dictionary) -> Dictionary:
 		res["thumb"] = thumb_path(src)
 		return res
 	if kind == "sticker_thumb":
-		var img4 := Image.load_from_file(src)
+		var img4 := load_image_path(src, 0)
 		if img4 == null or img4.is_empty():
 			res["error"] = "unreadable"
 			return res
@@ -253,7 +253,7 @@ func thumb_for(path: String) -> String:
 	var out := ProjectSettings.globalize_path(THUMB_DIR).path_join(base + ".png")
 	if FileAccess.file_exists(out):
 		return out
-	var img := Image.load_from_file(path)
+	var img := load_image_path(path, 0)
 	if img == null or img.is_empty():
 		return path
 	_write_thumb(base, img, out)
@@ -277,12 +277,42 @@ func _write_thumb(base: String, img: Image, out_path := "") -> void:
 
 
 func add_file(path: String) -> String:
-	var img := Image.load_from_file(path)
+	var img := load_image_path(path, 0)
 	if img == null or img.is_empty():
 		return ""
 	# Android SAF 给的是 content:// URI，get_file() 会带 %2F 编码和超长路径；
 	# 收藏夹里统一用短名字，避免聊天预览显示成 URL。
 	return add_image(img, "gallery_" + str(Time.get_unix_time_from_system()).replace(".", ""))
+
+
+func load_image_path(path: String, max_side := 0) -> Image:
+	# content:// 走字节流解码；普通文件仍用 Image.load_from_file。
+	var img: Image = null
+	if path.begins_with("content://") or path.contains("%2F"):
+		var bytes := FileAccess.get_file_as_bytes(path)
+		if not bytes.is_empty():
+			img = Image.new()
+			var ok := false
+			var e1 := img.load_png_from_buffer(bytes)
+			if e1 == OK and not img.is_empty():
+				ok = true
+			else:
+				var e2 := img.load_jpg_from_buffer(bytes)
+				if e2 == OK and not img.is_empty():
+					ok = true
+				else:
+					var e3 := img.load_webp_from_buffer(bytes)
+					ok = e3 == OK and not img.is_empty()
+			if not ok:
+				img = null
+	if img == null:
+		img = Image.load_from_file(path)
+	if img == null or img.is_empty():
+		return null
+	if max_side > 0 and maxi(img.get_width(), img.get_height()) > max_side:
+		var k := float(max_side) / float(maxi(img.get_width(), img.get_height()))
+		img.resize(maxi(1, int(round(img.get_width() * k))), maxi(1, int(round(img.get_height() * k))), Image.INTERPOLATE_BILINEAR)
+	return img
 
 
 func remove_file(path: String) -> bool:
@@ -295,7 +325,7 @@ func remove_file(path: String) -> bool:
 
 
 func make_sticker(path: String, cutout := true) -> String:
-	var img := Image.load_from_file(path)
+	var img := load_image_path(path, 0)
 	if img == null or img.is_empty():
 		return ""
 	if cutout:
@@ -343,7 +373,7 @@ func _strip_existing_paper_frames() -> void:
 func strip_paper_frame(path: String) -> bool:
 	if path == "" or not FileAccess.file_exists(path):
 		return false
-	var img := Image.load_from_file(path)
+	var img := load_image_path(path, 0)
 	if img == null or img.is_empty():
 		return false
 	if img.get_format() != Image.FORMAT_RGBA8:
