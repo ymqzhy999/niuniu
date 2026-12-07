@@ -1,0 +1,377 @@
+# 牛牛伴生版 · Android 独立工程
+
+牛牛的 Android 伴生版：打开 App 就能看到 3D 牛牛，保留聊天、日记、表情包、音乐、图片收藏、小卖部、签到、成就和陪伴互动。它与 PC 桌宠工程分开存放；PC 端继续负责 Windows 桌面控制，手机端不包含 Windows-MCP、Pond、Python 桥、Win32 键鼠/窗口控制和透明置顶桌宠窗口。
+
+- 工程根目录：`F:\牛牛手机版`
+- Godot：4.7.2 stable
+- 包名：`com.niuniu.companion`
+- 当前构建：`build/niuniu.apk`（v4.1.2「性能优化版」）
+- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.2.apk`
+- 版本：versionCode 7 / versionName 4.1.2
+- APK：122,940,687 bytes，SHA256 `9D9B07AB0BBE257B5AC73CA65864F96963C9D0E04C75DC9D92465FDEBB60D4A2`
+- 数据保留：`package/retain_data_on_uninstall=true`，更新同包名 + 同签名会保留 `user://data/`；卸载时 Android 10+ 会提供“保留应用数据”选项
+- 设计分辨率：540×960，竖屏，`canvas_items` + `expand`
+- 渲染：GL Compatibility，保证模拟器和中低端手机能跑
+
+> ⚠️ 构建说明：按用户要求，`assets/default_keys.cfg` 已打进 APK，用于首次启动自动填 Key；这意味着 APK 里能提取到 Key。**仅限自用，不要公开发布或发给别人**。若要公开分发，先清空 seed 文件并改成让用户自己填 Key。
+>
+> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。仓库附带的 `build/牛牛伴生版_性能优化版_v4.1.2_无Key.apk` 已清空 `api_key` / `agnes_key`，SHA256 `0B790614D702BB4F6B7708F10261262987C731DBD7D4734BC8CF3BE411CD2BB9`；安装后需在设置里填 Key。本地自用完整版仍是上面的 122,940,687 bytes / `9D9B...`。
+
+---
+
+## 0. 代码规模（每次改完更新）
+
+> 统计时间：2026-12-07。口径：项目内 `.gd` 源码，不含 `.godot/`、`.tscn`、`project.godot`、README、素材和构建产物；有效代码扣除空行与纯注释行。
+
+| 范围 | 文件数 | 物理行 | 有效代码 |
+|---|---:|---:|---:|
+| 全部 GDScript | 60 | 21,306 | 18,681 |
+| 手机模块 `scripts/mobile/` | 11 | 6,741 | 5,900 |
+| 其中主 UI `mobile_ui.gd` | 1 | 4,421 | — |
+| 图标库 `ui_icon.gd` | 1 | 280 | — |
+
+说明：3D 模型、动画、聊天/日记/表情/音乐/设置大部分从 PC 工程复制复用；本轮在复用之上重写了手机页面层，并新增亲密值、商店、主动找、牛牛日记、图片收藏、表情模板等移动模块。
+
+---
+
+## 1. 运行与桌面预览
+
+```powershell
+& "C:\Users\ymq\Desktop\Godot_v4.7.2-stable_win64.exe" --path "F:\牛牛手机版"
+```
+
+手机页面自测：
+
+```powershell
+& "C:\Users\ymq\Desktop\Godot_v4.7.2-stable_win64.exe" --path "F:\牛牛手机版" `
+  -- --mobile-open=chat --mobile-shot=F:/桌宠开发记录/mobile_chat3.png
+```
+
+`--mobile-open` 支持：
+
+- `home` / `chat` / `records` / `profile`
+- `music` / `companion`
+- 兼容别名：`diary` → 记录日记页、`stickers` → 记录表情页、`settings` → 我的页
+
+`--mobile-shot` 会在桌面渲染约 2.6 秒后保存引擎视口截图并退出；Android 上不会执行这个桌面截图分支。
+
+---
+
+## 2. Android 构建环境
+
+当前机器已准备：
+
+- Android SDK：`F:\AndroidBuild\sdk`
+- JDK 17：`F:\AndroidBuild\jdk\jdk-17.0.21.1+2`
+- 构建工具：`build-tools/35.0.0`
+- 平台：`platforms/android-35`
+- Godot Android 发布模板：`F:\AndroidBuild\downloads\android_release_template.apk`
+- 发布签名：`F:\AndroidBuild\niuniu-release.keystore`（别名 `niuniu`）
+
+构建命令：
+
+```powershell
+$env:JAVA_HOME='F:\AndroidBuild\jdk\jdk-17.0.21.1+2'
+$env:ANDROID_HOME='F:\AndroidBuild\sdk'
+$env:ANDROID_SDK_ROOT='F:\AndroidBuild\sdk'
+& "C:\Users\ymq\Desktop\Godot_v4.7.2-stable_win64.exe" --headless --path "F:\牛牛手机版" `
+  --export-release "Android" "F:/牛牛手机版/build/niuniu.apk"
+```
+
+`export_presets.cfg` 已包含包名、版本、签名、网络权限、通知权限和纸艺启动图标；启动图标与 splash 使用 `assets/paper/` 下的纸艺牛牛。
+
+当前 APK：
+
+- `build/niuniu.apk`
+- 122,940,687 bytes
+- SHA256：`9D9B07AB0BBE257B5AC73CA65864F96963C9D0E04C75DC9D92465FDEBB60D4A2`
+- versionCode 7 / versionName 4.1.2；含 arm64-v8a / armeabi-v7a / x86_64
+- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.2.apk`（同 hash）
+
+---
+
+## 3. MuMu 模拟器联调
+
+MuMu 安装目录：`F:\Program Files\Netease\MuMu\nx_main`
+
+```powershell
+& "F:\Program Files\Netease\MuMu\nx_main\mumu-cli.exe" control --vmindex 0 launch
+& "F:\AndroidBuild\sdk\platform-tools\adb.exe" connect 127.0.0.1:16384
+& "F:\AndroidBuild\sdk\platform-tools\adb.exe" -s 127.0.0.1:16384 install -r "F:\牛牛手机版\build\niuniu.apk"
+```
+
+MuMu 实例 0：Android 12，型号 `V2324HA`，1080×1920，density 280。
+
+新 UI（v4「折纸牛牛」）已实测：
+
+- 视觉：米白纸底、纸片卡、折痕/纸胶带、纸影；底部为悬浮胶囊三 Tab；App 图标、启动图、商店食物图标均为纸艺素材；
+- 首页：3D 牛牛全身构图、问候/日期/陪伴状态、思考纸卡、聊天 CTA、摸摸/小卖部/唱歌/休息、音乐迷你播放器；3D 不被 CTA 遮挡；
+- 聊天：纸片/陶土气泡、牛牛纸头像、固定底部输入条、键盘抬高、历史记录；实测 Agnes 回复成功：`嗨，是我。看你是挺活跃的嘛…`；
+- 图片收藏：聊天输入条图片按钮与图库「从相册 +」都直接打开 `Pictures` 文件选择器；MuMu 实测直接看到相册缩略图，选图后回聊天显示待发送缩略图；图片拷入 `user://data/gallery/` 后缩略图、大图预览、删除、转聊天均实测；
+- 小卖部：2 列货架、6 个真实纸艺食物图标、牛牛币、每日投喂上限、投喂动画/Toast/记录刷新均实测；
+- 签到：62×48 大格月历、盖章签到、牛牛币 +30、签到后按钮变「今日已签到」并禁用；
+- 音乐：浅纸底播放器、纸唱片封面、播放/暂停/上下首/进度/音量、搜索「牛牛喜欢」返回 30 首并可播放《还是想你》；
+- 我的：三轴状态、四价值观、快捷入口、AI 状态「已就绪 · Agnes 优先」；成就 20 条、牛牛日记、图库、商店、签到、音乐入口可见；
+- 返回键：聊天/我的/记录/音乐按系统返回均能回到上一页或首页；音乐从首页打开时返回首页；
+- 比例适配：MuMu 1080×1920 实测；此前 1080×2400 也验证过不溢出。
+
+尚未在真机/带 Key 状态下逐项回归：真实软键盘高度、真实手机相册、厂商省电策略、不同手机比例和挖孔屏安全区、Android 13 通知授权。
+
+---
+
+## 4. 首次使用
+
+1. 安装 APK，打开 App；默认 Agnes 已自动填好，失败会切 DeepSeek；
+2. 进「我的」可查看「已就绪 · Agnes 优先」；
+3. 想换 Key 时点「模型连接与 API」，保存后立即生效；
+4. 回「聊天」页发一句话；
+5. 首次生图/日记可能需要几十秒，页面会显示状态。
+
+Key 的来源与风险：`assets/default_keys.cfg` 会在首次启动时 seed 到手机本地 `user://data/pet.cfg`，之后只读本地配置。**seed 文件会打进 APK，因此 APK 不是“无 Key 包”**；只建议自用，公开发布前必须清空 seed。运行时的 `pet.cfg` 只存在手机本地，不上传。
+
+---
+
+## 5. 页面结构（v4 折纸牛牛）
+
+> 视觉基线：米白纸底 `#F3EEE4`、纸白卡 `#FFFBF2`、深墨文字 `#2E2921`、陶土强调色 `#C77B52`、鼠尾草绿状态色；纸片卡 14–18 圆角、纸影 12–18% alpha、少量纸胶带和折痕。不是玻璃拟态，也不是粉色奶油风。
+
+- **首页**：3D 牛牛全身主视觉；顶部问候、日期、陪伴状态；思考纸卡；主 CTA「和牛牛聊聊」；「摸摸 / 小卖部 / 唱歌 / 休息」四动作；音乐时显示迷你播放器；底部悬浮胶囊三 Tab（牛牛 / 聊天 / 我的）。
+- **聊天**：纸片/陶土气泡、牛牛纸头像、历史记录、图片/表情展示；底部固定纸片输入区，选图时自动加高，键盘出现时抬高；发送、语音/扩展入口保持简洁。
+- **记录**：日记 / 表情包两个分段；日记时间轴 + 正文阅读排版；表情包 2–3 列网格；保留写一篇、刷新、生成与提示词。
+- **我的**：个人信息与陪伴天数；「它现在」三轴（好感/饱腹/心情）；「牛牛的成长」四价值观；快捷入口：小卖部、签到、牛牛日记、图片收藏、成就、音乐；AI 状态、API Key、音乐设置、主题、隐私与数据、模型日志分组展示。
+- **音乐**：独立浅纸底播放器；纸唱片/唱针、播放/暂停、上下首、2px 进度 + 折纸滑块、80px 音量、搜索/队列/本地三枚纸签 Tab、封面行、收藏与下载。
+- **小卖部**：全屏折纸货架，2 列 24 商品、7 类筛选；牛牛币余额、每日投喂上限、投喂结算条、喂养记录；多维糖/热/健标签。
+- **签到**：折纸月历、连续签到、牛牛币奖励；签到后按钮锁定为「今日已签到」。
+- **牛牛日记**：牛牛第一人称日记，本地模板 + 可选 AI 润色；按日期去重，只存本机。
+- **图片收藏**：聊天图片按钮/图库「从相册 +」直接打开 `Pictures` 选图，只存 `user://data/gallery/`；可预览、让牛牛看、做成表情、删除。
+
+---
+
+## 6. 与 PC 端的边界
+
+保留：
+
+- 3D 牛牛模型与动画；
+- 聊天、日记、表情包、音乐、设置；
+- 本地 JSON/JSONL 存储；
+- Agnes / DeepSeek API；
+- EventBus 与原有业务模块接口。
+
+切除：
+
+- Windows-MCP；
+- Pond 浏览器连接；
+- Python 桥 `niuniu_mcp.py`；
+- Win32 截图、窗口、键鼠控制；
+- 透明置顶异形窗口、桌面穿透；
+- PC 端的「干活」桌面控制能力。
+
+因此手机端不会控制电脑，也不会主动连接 Pond；这是 A 方案的预期行为，不是故障。
+
+---
+
+## 7. 数据位置
+
+Android 用户数据：`/data/user/0/com.niuniu.companion/files/`（App 私有内部存储，**不是 cache**；清理垃圾/缓存不会删，只有「清除数据」或卸载会删）
+
+- `data/pet.cfg`：配置与 Key（首次从 APK 内 seed）；
+- `data/chat_log.jsonl`：聊天记录；
+- `data/diary/diary.jsonl`、`data/diary/YYYY-MM-DD.md`：用户日记；
+- `data/niuniu_diary/`、`data/niuniu_diary_index.json`：牛牛自己的长日记与「心里话」`heart_*.json`；
+- `data/stickers/`：表情包；
+- `data/gallery/`：图片收藏（从相册拷入）；
+- `data/affection.json` + `data/affection.backup.json`：好感/饱腹/心情、四轴、币、签到、投喂、主动找；主档损坏时读备份；
+- `data/feed_log.json`、`data/achievements.json`：投喂记录与成就；
+- `logs/agent.log`：模型调用日志。
+
+PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建游戏项目`，两边不自动同步。
+
+---
+
+## 8. 已知限制
+
+- 手机端是伴生版，不提供电脑控制；需要手机远程控制电脑时另做 B 方案桥接。
+- 手机音乐搜索只收酷我/本地可直播音源；B 站 m4s 在手机上需要桌面版 ffmpeg 转码，因此不混进手机结果，桌面版仍可搜 B 站。
+- Android 后台可能被系统省电策略挂起，长时间锁屏后音乐/主动找可能暂停，需要允许后台运行。
+- 聊天走 Agnes，失败自动切 DeepSeek；如果两个 Key 都失效，页面会提示，不会假装回复。
+- 当前用 MuMu 模拟器联调，未在真实手机上验证软键盘、厂商省电策略和蓝牙音频。
+- APK 约 110 MB，包含三套 CPU 架构；只给自己手机用时可以后续裁成单 arm64 包减小体积。
+- 外观页目前展示主题方向，尚未做实时换肤。
+- **系统通知未接**：牛牛主动找目前只有 App 内折纸横幅；`export_presets.cfg` 已声明 `POST_NOTIFICATIONS`，但还没有 Android 通知 AAR/Java 调用，App 关闭时不会弹系统通知。
+- 牛牛主动找的调度基于“打开 App 时检查 + 15 秒 Timer”，不是后台常驻服务；关闭 App 后到点事件不会在后台准时弹。
+- 牛牛日记不再在启动时补写，也不在后台每 4 小时自动写；手动「写一篇」仍固定等待约 8 秒，AI 失败时回退本地纸页。同一天的长日记在 UI 只显示最新一篇，「心里话」不受每天一篇限制。
+- 成就页展示已解锁状态与奖励，但未做单独的“领取”交互；奖励在解锁时自动发币。
+- 图片收藏在 MuMu 实测可用；真实手机相册、超大 HEIC 图片和权限拒绝场景未逐项验证。
+
+---
+
+## 9. 变更记录
+
+### 2026-12-07 v4.1.2 全量性能整改与小卖部宽度修复（已打包）
+
+- 小卖部左右裁切根因：8 个分类按钮各 64 宽 + 7×5 间距 = 547，大于内容区 532，`ScrollContainer` 的最小宽度把整列撑到 547；商品网格跟着按 547 排两列，右侧卡和“喂养记录”一起被屏幕裁掉。分类按钮改 58 宽、间距 3（8×58+7×3=485），内容区恢复 532 宽，两列各 262.5，左右各留 4 的页边，右侧边框和卡内文字完整可见。
+- `tick()` 改为累计 0.1 秒才刷新一次 UI；音乐页的 `_music_tick()` 只在 `music_page.visible` 时跑；我的页资料刷新从 0.9s 放到 1.5s，降低空闲每帧开销。
+- `_style()` 增加全局 `_sb_cache`，按颜色/圆角/边/阴影复用 StyleBoxFlat；只有需要改 content margin 的四处 `.duplicate()`，避免缓存样式被原地改坏。
+- 音乐搜索不再“首次刷新 + 重复刷新 + 每翻一页全量重建”：新增 `_reset_music_results()` / `_append_music_results()` / `_enqueue_music_rows()`，第 2、3 页只追加新数据和新行；`_refresh_music_results()` 每帧最多建 6 行，`_music_build_gen` 代际号取消旧任务；下载进度只按 `dl_key` 更新对应行的 ProgressBar，不再重建整张列表。
+- 音乐行改为整行透明 Button，标题/歌手/时长/封面文字全部 `MOUSE_FILTER_IGNORE`；点搜索结果任意位置都能切歌。播放状态改由 `on_music_state(true)` 在真正开始播放后更新为“正在放：歌名 · 来源”。
+- 商店卡从 208 高降到 150，只保留食物图、名称/分类、心情/好感、价格、代价/安心吃；去掉手机无效的 tooltip 和多行小字；图标用固定高度 Control 包 TextureRect，避免原图宽度撑大网格最小宽度。24 张卡每帧最多建 6 张，`_shop_build_gen` 防旧任务；800ms tick 只在分类切换或网格为空时重建。
+- Android 4.1.2 实测：音乐搜索「轻音乐」3 页去重 283 首，来源“酷我”正常，列表滚动正常；本地《听妈妈的话(DJ彭鹏版)》与搜索结果《Annie's Wonderland》均成功播放并更新标题/进度；小卖部 24 卡两列铺满、卡片可拖动、滚动到底部、覆盖安装后好感 145 / 币 278 / 四轴与 gallery 2 / diary 2 / stickers 13 保留。
+- 构建：versionCode 7 / 4.1.2，122,940,687 bytes，SHA256 `9D9B07AB0BBE257B5AC73CA65864F96963C9D0E04C75DC9D92465FDEBB60D4A2`；交付副本 `build/牛牛伴生版_性能优化版_v4.1.2.apk`。
+- 代码规模：60 个 GDScript / 21,306 物理行 / 18,681 有效；`scripts/mobile/` 11 文件 / 6,741 行 / 5,900 有效；`mobile_ui.gd` 4,421 行。
+- 本轮截图：`build/shop_ok.png`、`build/shop_scroll_ok.png`、`build/music_new.png`、`build/sp_final.png`。
+
+### 2026-12-07 v4.1.1 小卖部全屏化与性能修复（已打包）
+
+- 小卖部去掉外层 `shelf` 大纸卡和内嵌 `sv` 容器：页面从标题栏下方一直到结算条全部是货架区，分类、提示、24 张商品卡直接铺满全屏，不再出现“页面里又套一个区域”。
+- 卡顿根因：`tick()` 每 800ms 调一次 `_update_shop_copy()`，每次 `queue_free()` 掉 24 张商品卡再重建，同时 `_shop_select()` 每轮给 24 张卡重新生成选中/未选中 StyleBox。打开、滑动、停留都会持续重建 UI。
+- 修复：`_update_shop_copy(rebuild_grid := false)` 拆分“状态刷新”和“网格重建”；只有切换分类或网格为空时才重建商品卡，800ms tick 只更新牛牛币/投喂次数/提示；选中样式只在选中项变化时重绘。分类切换后滚动位置回到顶部。
+- 商品卡是 Button，原先在卡片上滑动会被按钮吃掉，只有边缘能滚。新增 `_shop_card_drag()`：卡片上的触摸拖动直接改 `shop_scroll.scroll_vertical`，拖动后抑制误触选中，整屏任意位置都能滑。
+- Android 4.1.1 实测：24 种商品铺满全屏，卡片上可拖动，切「甜食」重置到顶部；覆盖安装后好感 145 / 币 278 / 四轴与 gallery 2 / diary 2 / stickers 13 保留。
+- 构建：versionCode 6 / 4.1.1，116,552,574 bytes，SHA256 `F576FCA4E89845AD06A615554F1D1986A16C2E6A0D1DB70EB964A79DE06E7A1D`；交付副本 `build/牛牛伴生版_性能优化版_v4.1.1.apk`。
+- 代码规模：60 个 GDScript / 21,353 物理行 / 18,657 有效；`scripts/mobile/` 11 文件 / 6,648 行 / 5,804 有效；`mobile_ui.gd` 4,284 行。
+- 本轮截图：`v11_shop_full.png`、`v11_shop_drag2.png`、`v11_shop_cat_sweet.png`。
+
+### 2026-12-07 v4.1 成长内核 + 24 种食物 + 音乐折纸重做（已打包，数据升级实测保留）
+
+- 新增 `growth.gd`：12 项成长属性（饱腹/精力/健康/体型/免疫、心情/压力/安全感、好感/信任、见识/技能），大五人格初值 50±15、随机种子可复现；四轴跨档继续随机漂移，并新增 `evolve_personality()` 让大五人格局部随机偏移。幼崽/成长/青春/成熟/老友五阶段按陪伴天数计算，阶段系数 2 / 1.5 / 1.0 / 0.5 / 0.2。
+- 每日结算：糖分 >40g 扣健康、连续高糖积累嗜甜倾向；热量盈余与体型、食物种类数与免疫、油腻/刺激与压力、健康低+免疫低随机感冒，离线补算上限 72h；`growth.json`、`growth.backup.json`、`growth_log.jsonl`、`daily_summary.json` 全部写 `user://data/`，清 cache 不丢，卸载/清除数据才会丢。
+- 新增 `food_db.gd`：24 种食物、7 类（主食/蔬果/甜食/饮品/肉蛋/零食/特殊），每种带饱腹、心情、好感、热量、糖分、蛋白质、维生素、短期/长期健康、副作用标签；商店支持分类筛选、24 张纸卡、糖/热/健小标签和选中后的副作用说明。
+- 聊天驱动的成长属性：`Affection.chat_prompt()` 把当前精力/健康/压力/信任/安全感/见识交给模型，隐藏状态协议新增这 6 项；`Growth.apply_ai_state()` 按 AI 判断每项 -3..+3 结算并保存。普通聊天不再固定加值，只有 AI 认为这一句真的影响状态时才变。
+- 食物图标：24 种食物全部接入专属纸艺图。新生成 11 张（巧克力、冰淇淋、棉花糖、冰美式、热可可、煎蛋、鸡胸肉、烤鱼、薯片、辣条、坚果），加上前面 7 张和原有 6 张；全部裁成 256 方形、透明底、统一 CARD 底色，选中卡无方形色差。
+- 食物属性细分：新增 energy/stress/immune/security/knowledge/effect 六项小效果；例如冰美式提神+精力12/压力+5，沙拉清肠+免疫5/压力-2，辣条压力+6/免疫-3，烤鱼补脑+见识3，四叶草安全感+6。商品卡多显示一行“饱/心/好”，选中条显示“精/压/免”和短效果。
+- 我的页：去掉“细进度条 + 数字”的后台仪表盘；改为 10 枚状态纸贴（好感/饱腹/精力/健康/压力/体型/信任/安全感/见识/免疫），四轴改彩色纸胶带 + 人话，新增阶段/心理年龄/人格种子/特质/偏爱/技能和「看成长报告」弹窗（大五、最近 7 天、成长事件）。
+- 音乐页按附件逐项重做：纸唱片 8s/圈旋转、暂停抬唱针；2px 细进度 + 折纸三角滑块；音量收成图标 + 80px 短条；陶土橙大圆播放键；播放/搜索/结果/音量四块纸色；折角、折痕、纸胶带 chips/tabs；搜索结果补 44px 封面、歌手、时长、来源、收藏、下载；播放中浅橙底 + 左端书签；队列/本地独立 Tab，队列可移除，本地可删除并显示 ✓；下载中的行底接 3px 纸胶带进度（HTTPRequest 轮询，约 350ms 重绘一次）。
+- 音乐页实测修正：音量纸条初版被 VBox 拉满整行，像一条大色块；改为 `SIZE_SHRINK_CENTER` + 150×30 小纸条，图标 + 80px 滑块居中，不再占满播放卡。Android 上重打包复测通过。
+- 音乐搜索手机端从 100 首单页改为连续翻 3 页、边翻边刷新去重；每行标来源「酷我 / 本地」，长歌名继续单行省略，不横向撑破。
+- 已按用户“生成好了你打包”导出 v4.1 APK：versionCode 5 / 4.1.0，包名与签名不变，`build/niuniu.apk` 116,552,574 bytes，SHA256 `BB848A4588495B2C25C40014CB055C80FCF9FCC5905184CBFFDA20FC83A06ABF`；交付副本 `build/牛牛伴生版_成长版_v4.1.apk`。
+- 覆盖安装实测数据保留：升级前 `affection.json` md5 `99425d3f...`、好感 145 / 牛牛币 278 / 四轴 lively49 curious50 foodie50 clingy53、gallery 2 / diary 2 / stickers 13；`adb install -r` 后 versionCode 5 生效，好感仍 145、币仍 278、四轴不变，gallery/diary/stickers 仍 2/2/13，`pet.cfg` md5 不变；`growth.json` 首次生成。`android:hasFragileUserData=true` 已写入 manifest。
+- 代码规模：60 个 GDScript / 21,305 物理行 / 18,613 有效；`scripts/mobile/` 11 文件 / 6,600 行 / 5,760 有效；`mobile_ui.gd` 4,236 行；新增 `growth.gd` 663 行、`food_db.gd` 93 行。
+- 本轮桌面截图：`v6_home_growth.png`、`v6_profile_growth3.png`、`v7_shop_final.png`、`v6_music_new.png`、`v6_music_search.png`、`v6_growth_report.png`、`v9_shop_icons_attrs3.png`。
+
+### 2026-12-07 v4 手机点击巡检收口：自动日记 / 详情偏移 / 返回栈 / 频率控件
+
+- 自动日记根因：`ProactiveEngine._ready()` 把 `DiaryTimer` 设为 `autostart = true`，而 `mobile_ui._stop_auto_diary()` 在 `MobileUI._ready()` 触发时 `host` 还是 null，停表逻辑直接 return；所以声称“手动生成”后，启动 5 分钟仍会自动写一篇。修复：手机工程 `diary_timer.autostart = false`，保留 `request_diary_now()` 手动入口。实测 14:24 启动、14:34 检查，`data/diary/2026-12-07.md` 的 mtime 仍停在旧的 11:36，没有新增日记。
+- 日记详情偏移根因：`_modal_panel()` 只用 `anchor 0.5 + offset ±w/2`，面板实际宽度收缩后仍贴着右锚点，右侧留白正常、左侧被推到屏幕中间。修复：改全屏 `CenterContainer` 居中 + 面板 `SHRINK_CENTER`，460×520 纸卡左右留白对称；关闭 X 随纸卡右上角一起居中。截图 `v5_fix_detail.png` 确认。
+- 返回栈根因：`_gallery_look()` 在“让牛牛看看”时执行 `page_stack.clear()` 再 `open_page("chat", true)`，把“我的 → 图片收藏”的来源栈直接清掉，聊天返回只能掉回主页。修复：保留 `page_stack`，正常 `open_page("chat")`。另外 Android 一次硬件返回会被派发两次，补 450ms 返回去重，避免“聊天 → 图库 → 我的 → 主页”连退。实测顶栏/硬件返回均先回图片收藏、再回我的；截图 `v5_nav6_back.png`、`v5_nav7_profile.png`、`v5_final2_hw_back.png`。
+- 设置里的“主动找我的频率”从三块大圆角按钮改成单轨道三段胶囊：浅色轨道 + 选中陶土色小胶囊，减少老式 Radio 感；`偶尔 / 正常 / 频繁` 点击后写入 `affection.json`，实测切到「频繁」后 `poke_freq = often` 持久化。
+- 模型调用日志的响应行补最近一次同 kind 请求的模型名，避免再出现「响应 HTTP 200 · ?」；旧日志行保持原样。
+- 点击巡检覆盖：主页三 Tab、我的三轴/四轴、小卖部投喂、签到、成就、牛牛日记、记录页日记/表情 Tab、日记详情关闭、表情大图预览/删除、图片收藏 2 张缩略图、大图预览、让牛牛看看、音乐搜「周杰伦」100 首→去重 86 首、播放页来源「酷我」、40+ 字长标题省略、聊天 AI 回复无隐藏标记、清 cache/force-stop/覆盖安装后数据保留。未发现新的崩溃或数据丢失。
+- 代码规模：58 个 GDScript / 19,879 物理行 / 17,362 有效；`scripts/mobile/` 9 文件 / 5,211 行 / 4,541 有效；`mobile_ui.gd` 3,638 行。
+- APK：`build/niuniu.apk` 115,262,450 bytes，SHA256 `0482573976868E1B928712DAF70446B1756CEBB9593DEAF243576E64C92F722A`；交付副本同 hash。
+
+### 2026-12-07 v4 手机音乐与亲密值：来源/搜全/长标题/AI 动态状态/持久化
+
+- 音乐搜索结果每条前面加独立来源标签「酷我 / 本地」；手机端一次拉酷我 100 首，合并去重后铺满滚动区，不再只显示前 8 条。实测「周杰伦」返回酷我 100 首、去重 86 首，状态行同步显示数量；列表滚动、来源标签和播放页来源均正常。
+- Android 不再把 B 站音源混进手机搜索结果：B 站 `m4s` 在手机上需要桌面版 ffmpeg 转码，旧列表里会出现“点了放不出”；手机版改为只收能直接播放的酷我（桌面预览仍保留 B 站合并逻辑）。同时清掉酷我返回的 `\&`、`\u0026` 和 B 站标题里的 HTML 标签/私有区方框字符。
+- 播放页和迷你播放器的歌名/歌手 Label 补 `clip_text` + `text_overrun_behavior = ELLIPSIS` + 横向 `EXPAND_FILL` 且最小宽度归 0；本地曲库列表也改为全量显示。用 40+ 字长标题实测，标题单行省略，不再把纸卡横向撑破或遮住时间/来源。
+- 亲密值/心情/饱腹/四轴改为 AI 动态判断：`Affection.chat_prompt()` 把当前数值和【隐藏状态协议】交给模型，模型在回复末尾追加 `[[NU_STATE]]{...}[[/NU_STATE]]`；`apply_ai_state()` 解析并剥离标记，`register_chat()` 不再固定每聊一句 `+5`，按 AI 给出的 aff -8..+8、mood -6..+6、sat -2..+2、四轴 -3..+3 结算。实测「今天很累求抱抱」AI 返回 `aff +4 / mood +2 / lively -1 / clingy +3`，正文不显示标记。
+- 状态持久化：主档 `user://data/affection.json` + 备份 `affection.backup.json` 双写，主档损坏自动读备份；`NOTIFICATION_APPLICATION_PAUSED` / 关闭时立即 save。Android 实际路径为 App 私有 `/data/user/0/com.niuniu.companion/files/data/`（不是 cache）；实测 `rm -rf cache`、force-stop、覆盖安装后好感 105、活泼 49、黏人 53 全部保留。
+- 代码规模：58 个 GDScript / 19,829 物理行 / 17,324 有效；`scripts/mobile/` 9 文件 / 5,170 行 / 4,509 有效；`mobile_ui.gd` 3,597 行。
+- APK：`build/niuniu.apk` 115,258,354 bytes，SHA256 `9B76BE35C3A545E97E50236B2F2DABD069A6BF45B280E453760C8ECE1992E79C`；交付副本同 hash。
+- 验收截图：`F:\桌宠开发记录\v5_final_build_search.png`（100 首 + 酷我来源）、`v5_final_playing.png`（播放页显示来源）、`v5_long_title_player3.png`（40+ 字长标题省略不撑破）、`v5_chat_state_test.png`（AI 聊天回复无隐藏标记）、`v5_after_cache_profile.png`（清缓存后好感/四轴仍在）。
+
+### 2026-12-07 v4 手机三项收口：日记详情 / 完整表情 / 随时心里话
+
+- 日记详情弹窗从 `PRESET_CENTER` + 直接设 `custom_minimum_size` 的半屏偏移布局，改成全屏暗色遮罩 + 屏幕居中 460×520 纸卡；关闭 X 从通栏 VBox 顶部移到纸卡右上角圆形按钮，点遮罩外侧也能关。MuMu 截图确认不再向右溢出。
+- 表情包「只有裙子」根因不是缩略图裁切，而是 `ai_logic._generate_image()` 在 `sticker_mode` 下明确追加「画面中不要出现人物」；已改为「只画一个完整主体、人物画半身（头顶到腰/膝盖）、不要只画服装/裙子/局部」，并保留「全身/full body」显式请求。`sticker_prompts.NEGATIVE` 同步去掉「不要人物」。MuMu 实测「cute jk anime girl」生成半身 JK 人物，不再是单条裙子。
+- 表情缩略图网格补 `size_flags_horizontal = EXPAND_FILL` + `clip_contents`，缩略图改为跟随格子尺寸的等比适配；原来按钮宽度被压到 0、图片溢出邻格，截图里的白色竖条和跨格大图消失。实测 6 张表情 3 列对齐。大图预览补「删除这张表情」，旧裙子/空白表情可直接清掉；预览关闭 X 也从通栏条改成右上角圆形按钮。
+- 日记不再强制日更：`setup()` 移除 `make_diary.ensure_today()`，新增 `_stop_auto_diary()` 停掉 `ProactiveEngine.diary_timer`；保留手动「写一篇」的 `request_diary_now()`。同一天的长日记在记录页与日记页都只显示最新一篇，旧本地模板不再和 AI 日记并排出现。
+- 记录页头新增「写心里话」；`niuniu_diary.write_heart()` 以 `heart_<timestamp>.json` 落盘，可一天多条、即时显示；保存后自动切回日记 Tab。弹窗为居中纸卡 + 多行输入 + 取消/写下，实测写入、列表展示、返回均正常。
+- 手动 AI 日记提示词改为「只写今天最想留下的一件小事或一句心里话，不要面面俱到」，避免 120–260 字日常流水账。
+- 代码规模：58 个 GDScript / 19,597 物理行 / 17,121 有效；`scripts/mobile/` 9 文件 / 4,968 行 / 4,330 有效；`mobile_ui.gd` 3,471 行。
+- APK：`build/niuniu.apk` 115,254,258 bytes，SHA256 `3C11647ABE1DB759120ED059FAC4600175D7A5D0AEB7A0A4E1D31E08F9A61004`；交付副本同 hash。
+- 验收截图：`F:\桌宠开发记录\v4final_records.png`（每日去重）、`v4final_detail.png` / `v4final_detail_closed2.png`（居中详情与遮罩关闭）、`v4final_sticker_halfbody.png`（半身 JK + 3 列缩略图）、`v4final_sticker_preview_delete.png`（右上角关闭 + 删除旧表情）、`v4final_heart_dialog.png`（写心里话）。
+
+### 2026-12-07 v4 手机交互收口：直传相图 / 返回栈 / 频率 pills / 调用日志
+
+- 聊天输入条图片按钮不再先跳「图片收藏」，改为直接打开原生文件选择器；`current_dir` 指向 `Pictures`，MuMu 实测直接看到相册缩略图，选图后自动回到聊天并显示“已选择一张图 · 发送给牛牛看看”。
+- 图片收藏右上角由无字 `+` 改成「从相册 +」；空态文案同步改成点右上角从相册选；`_on_gallery_file` 在 `gallery_mode=="chat"` 时直接带图回聊天，不再中转收藏页。
+- 首页思考卡左上折角/小阴影：`_add_fold` 不再用 PanelContainer 子节点（会被容器强行铺到左上），改成卡片右上角 `draw_colored_polygon` + `resized` 重绘；同时移除思考卡的折角调用，截图确认阴影消失。
+- 返回栈：新增 `page_stack`，`open_page(key, from_back)` 记录来源页；`close_page()` 先回上一页，栈空才回主页；底部三 Tab 与 `_go_home()` 清空栈。实测聊天→图库→返回聊天、我的→签到→返回我的、我的→主页、硬件返回主页均正常。
+- 设置里的原生 `OptionButton` 频率下拉改成纸片 segmented pills「偶尔 / 正常 / 频繁」，选中项陶土色实心；`_sync_poke_freq_buttons()` 持久化并同步。
+- 模型调用日志：`host.model_log_lab = set_log` 之前漏赋值，`_refresh_model_log()` 直接 return，页面只剩静态灰字；补上赋值并移除覆盖文本，`set_log.bbcode_enabled = true`，MuMu 实测显示真实请求/响应/回退记录。
+- 代码规模：58 个 GDScript / 19,378 物理行 / 16,917 有效；`scripts/mobile/` 9 文件 / 4,754 行 / 4,130 有效；`mobile_ui.gd` 3,281 行。
+- APK：`build/niuniu.apk` 115,246,066 bytes，SHA256 `9322E8C42815A1FE5596852066A1BAA80C13CF8DA75DB10ABBE0320EB1AB767C`；交付副本同 hash。
+
+### 2026-12-07 v4「折纸牛牛」全量重构 + 手作店/亲密值/主动找/牛牛日记
+
+- 视觉方向从用户否决的 v3 青绿+暖杏玻璃，整体改为纸艺：米白纸底、纸片卡、折痕、纸胶带、纸影 12–18% alpha；底部导航改悬浮胶囊三 Tab；App 图标、adaptive icon、splash、6 个食物图标全部换成纸艺 PNG。
+- `scripts/mobile/mobile_ui.gd` 3,230 行，重写为纸艺页面层：首页 / 聊天 / 记录 / 我的 / 音乐 / 小卖部 / 签到 / 成就 / 牛牛日记 / 图片收藏 / 大图预览 / Toast / 主动找横幅。
+- 新增手机模块：`affection.gd`（三轴 + 牛牛币 + 签到 + 20 成就 + 四价值观演化）、`shop.gd`（6 商品 + 每日上限 + feed_log）、`poke.gd`（主动找调度）、`niuniu_diary.gd`（牛牛第一人称日记）、`gallery.gd`（图片收藏/转表情）、`sticker_prompts.gd`、`character_tiers.gd`。
+- 3D 修正：`app_misc.gd` 手机 albedo 保留 2048、关闭 normal、roughness 0.74、rim 0.36；`anim_logic.gd` sun 0.92 / fill 0.52/0.38 / ambient 0.48 / exposure 1.24；手机跳过桌面相机每帧回拉，首页取景 3.05、y=-0.21，全身完整露出。手机纹理改 `TEXTURE_FILTER_LINEAR`，明显压掉白色身体上的黑点/噪点。
+- 聊天修复：手机 UI 不走桌面 `chat_ui`，`host.http` 原本是 null，导致 `HTTPRequest.request` 返回 null、误报“请求发不出去”；`chat_logic.gd` 现在在请求前兜底创建 `HTTPRequest` 并连接 `_on_chat_done`。MuMu 实测 Agnes 回复成功。
+- 聊天图片修复：`_texture()` 支持 `user://` 外的绝对图片路径；相册 SAF 返回的 `content://` 文件名不再写成 `primary%3A...`，收藏统一命名 `gallery_<timestamp>.png`；选图后输入条自动从 -78 抬到 -138，图片标签改“已选择一张图 · 发送给牛牛看看”。
+- 图库大图预览修复：全屏遮罩会盖住收藏动作条，现在在遮罩内再放一排「让牛牛看看 / 做成表情 / 删除」，并正确关闭遮罩。
+- 签到修复：签到后按钮变「今日已签到」并禁用；签到格 62×48，日期数字不再被 check 图标盖住。
+- 音乐修复：浅纸底、播放器/搜索/结果全部纸卡；结果卡高度修复；实测搜索「牛牛喜欢」30 首并播放《还是想你》。
+- 小卖部卡片宽度从 0 改 220，滚动区 500 高，2 列 3 行可见；商品 PNG 在 Godot 重新导入后白底消失；投喂后余额/次数/记录刷新，成就奖励可能抵消单次扣币。
+- API Key 自动填充：`assets/default_keys.cfg` seed 到 `user://data/pet.cfg`；只在本地 cfg 值非空时覆盖 seed，避免空 cfg 把 Agnes Key 清掉；`include_filter` 已把 cfg 打进 APK，zip 内确认 `assets/assets/default_keys.cfg`。
+- 打包：`project.godot` 指向 `assets/paper/app_icon.png` / `splash.png`；启动不出现 Godot 4 logo；版本 code 4 / name 4.0.0；新增 `POST_NOTIFICATIONS` 权限声明。
+- 该轮 APK：115,246,066 bytes，SHA256 `9208CBB6AC23F3484CB2D0813C44828260882367048C20F407DF6714CDC66ED5`；MuMu 安装、首页、聊天回复、图库选图/预览、商店投喂、签到、音乐搜索/播放均实测。
+- 2026-12-07 追加：眼皮贴片从睡眠 1.10×1.00 缩到手机 0.64×0.56；桌面窗口因为取景更近，单独用 1.08×0.88，避免手机和桌面共用一套像素尺寸。
+- 2026-12-07 追加：手机拖拽转身限制从 ±0.9 弧度放开到 ±0.98π，实测能转到正后方；松手仍回正。
+- 2026-12-07 追加：眼皮是 CanvasLayer 屏幕空间贴片，不参与 3D 深度遮挡；转到侧面/背面时按眼睛朝向点积隐藏，背对镜头不再凭空眨眼。
+- 2026-12-07 追加：聊天输入框光标原来用默认浅色，在米白输入框上等于隐形；`_line_edit()` 统一改成深橙色常亮光标，并补了 selection 颜色，聊天/设置/音乐/表情搜索共用。
+- 2026-12-07 追加：手机端 `_open_chat()` 直接转到 Paper 聊天页，`setup()` 和 `open_page("chat")` 也强制隐藏桌面 `chat_win`；修掉 Android 上只剩顶部一个 X 的深色旧聊天窗。
+- 2026-12-07 追加：手机提示词改为「手机伴生版能力」，明确没有「干活模式」和「干」按钮，不再让主人切旧模式；生图走本地意图识别。
+- 2026-12-07 追加：`_is_draw_command` / `_draw_prompt_of` 支持「牛牛给我生成一个动漫小姐姐」「画一座山」「来一张猫咪的图」等自然说法，不再被当成普通聊天拒掉。
+- 2026-12-07 追加：PC 桌面灯光同步手机端的 sun 0.85 / fill 0.46/0.33 / ambient 0.40 / exposure 1.12，并把日夜最低亮度抬到 0.96，不再凌晨变灰牛。
+- 2026-12-07 追加：牛牛亮度从 sun 0.92 / fill 0.52/0.38 / ambient 0.48 / exposure 1.24 降到 0.85 / 0.46/0.33 / 0.40 / 1.12，albedo 由 1.04 降到 0.99；不是模拟器单独偏色，是上一轮手机灯光调得过高。
+- 2026-12-07 追加：音乐页所有 `ScrollContainer` 关闭横向滚动、隐藏纵向滚动条；结果/队列/本地按钮开启 `clip_text + 省略号`，长歌名不再把页面撑宽，不需要左右滑。
+- 新增截图：`F:\桌宠开发记录\mumu_v4_home4.png`、`mumu_v4_chat_reply4.png`、`mumu_v4_profile3.png`、`mumu_v4_shop9.png`、`mumu_v4_signin5.png`、`mumu_v4_music_search.png`、`mumu_v4_music_play3.png`、`mumu_v4_gallery_thumb.png`、`mumu_v4_gallery_preview2.png`、`mumu_v4_chat_pic2.png`、`mumu_v4_launcher.png`。
+
+### 2026-12-07 Liquid Glass 二次迭代 + 3D 毛发/亮度修正
+
+- `scripts/mobile/mobile_ui.gd` 从 2,161 行增到 2,261 行 / 2,018 有效代码；新增 `_glass_style` / `_glass_panel` / `_glass_button_style`、`_soft_orb` + CanvasItem 径向光晕 shader，避免 GradientTexture2D 矩形截边产生硬缝。
+- 视觉 token 改为中性暖白 `#F1F1EC` / 纸白 `#F6F2EA`、深墨 `#1C2A25`、青绿 `#1B8874`；卡片/按钮改为 0.60–0.70 alpha 半透明白 + `GLASS_BORDER` 高光边；默认内容卡半径 26，导航胶囊半径 34，阴影 24，按用户要求保持 0.65 左右透明度与 24–32 阴影级别。
+- 底部导航从 18px 近全宽白条改为左右 26px 内缩、34 圆角悬浮胶囊；激活项用青绿半透明 pill + 深青图标/文字；首页 quick actions 与聊天输入条同步玻璃化。
+- 首页保留 3D 牛牛视觉中心；主按钮为实心青绿，其余为玻璃 pill；Toast 改 0.92 白玻璃胶囊；首页喂食/爱心效果复测通过。
+- 聊天页：输入条改为 0.82 白玻璃 + 28 圆角/18 阴影，输入框聚焦改成青绿描边；聊天气泡改为用户 0.90 青绿玻璃、牛牛 0.80 白玻璃 + 1px 高光边 + 柔和投影。
+- 记录页：Tab 轨道改玻璃胶囊；单篇日记改为玻璃纸卡（日期列+正文+签名），表情包卡同步玻璃化。
+- 我的页：AI / 音乐 / 外观 / 隐私四组卡分别使用低饱和青绿、暖杏、浅紫、中性玻璃 tint；头像、心情条、API 子卡、保存按钮同步换材质，不再整页纯白卡片。
+- 音乐页：专辑封面加大圆角/白色高光边/28 阴影；新增深色玻璃播放 deck，包住歌名、进度、播放控制与音量；搜索与推荐 chips 保留。
+- 陪伴空间：顶部心情胶囊、底部动作 dock 改玻璃/胶囊，圆形动作按钮改半透明高光；相机放大与点牛互动未改。
+- `scripts/core/app_misc.gd`：移动端纹理过滤从线性 mipmap 改为各向异性；albedo 4096 原图保留 2048（桌面仍 512），normal 1024；重新打开法线、normal_scale 0.55、rim 0.30、roughness 0.86，并轻微提亮 albedo。
+- `scripts/model/anim_logic.gd`：`_soft_fur_texture` 改 LANCZOS 降采样；Sun 能量 0.5→0.78、补光 0.25/0.15→0.46/0.30、环境光 0.18→0.34、exposure 1.0→1.1；移动端 `_apply_light` 增加 0.88 亮度下限，夜间不再把牛牛压灰。
+- 重新导出并安装 MuMu：APK 102,993,898 bytes，SHA256 `12C6E8F3F713C3DC6FFCDA48C28F750A4FFC934CC0C1200790C929D82EED20A0`；首页、我的（含 API 展开）、记录空态、聊天输入聚焦、音乐播放器、陪伴空间、喂食 Toast 截图通过；另测 1080×2400 比例无溢出。
+- 新增截图：`F:\桌宠开发记录\v3_final_home.png`、`v3_final_profile.png`、`v3_glass_records.png`、`v3_glass_chat.png`、`v3_glass_music.png`、`v3_glass_companion.png`、`v3_final_toast.png`、`v3_glass_api.png`、`v3_tall_home.png`。
+- 仍未在真机验证真实软键盘高度、挖孔屏安全区、带 Key 的日记/聊天/表情/日志端到端；手机端仍不包含 Windows-MCP/Pond/Python 桥/键鼠控制。
+
+### 2026-12-07 移动端 UI 全量重构（新 UI）
+
+- 删除旧五 Tab（聊天/日记/表情/音乐/设置）的粉色奶油卡片界面，重写 `scripts/mobile/mobile_ui.gd` 为约 2,161 行页面层。
+- 新增 `scripts/mobile/ui_icon.gd` 矢量线性图标库：home/chat/record/user/heart/settings/search/play/pause/back/send/music/sparkle/hand/leaf/moon/plus/more/chevron/mic/bell/lock/arrow/close。
+- 新视觉体系：暖白 `#F7F4EE`、纸白 `#FFFDF9`、深墨 `#1C2A25`、青绿 `#1B8874`、浅青 `#E0F1EB`、暖杏 `#E9A26F`、分隔线 `#E5E0D6`；不再满屏圆角卡片，聊天/记录/我的/音乐使用独立布局。
+- 首页改为 3D 牛牛主视觉：顶部问候、第 N 天、心情；中间完整模型；底部主按钮+快捷动作；有音乐时显示迷你播放器；底部四 Tab。
+- 新增陪伴空间：透明覆盖层、3D 牛牛全屏、心情胶囊、四个圆形动作；相机从 2.05 过渡到 1.72，不销毁/重建 3D 场景。
+- 聊天页重做：固定返回/记录入口、牛牛头像、用户 teal 气泡、牛牛白底描边气泡、图片/贴纸卡片、固定输入区；手机字号 17、最大宽 372。
+- 记录页重做：日记/表情包分段、时间轴、阅读行距、2 列表情网格、写一篇/刷新/生成；修复 Tab 与“写一篇”重叠。
+- 我的页重做：头像/在线/陪伴天数/心情；AI 伙伴卡；可折叠 API 配置拆成 DeepSeek 与 Agnes 两张子卡；音乐与音量；外观；隐私；模型日志。
+- 音乐页重做：深色独立全屏、渐变封面、歌名/歌手、进度、播放/上下首、音量、搜索、牛牛推荐 chips；无音轨隐藏进度条。
+- 统一 `_thin_scroll` 细滚动条、按钮 normal/hover/pressed/disabled 状态、页面 0.20s 淡入转场、底部 Toast 改为顶部下方白色胶囊（避免遮挡操作按钮）。
+- 修复 Android 返回键：`quit_on_go_back=false`，`NOTIFICATION_WM_GO_BACK_REQUEST` 处理；聊天/我的/记录/音乐/陪伴空间按返回回上一层，首页返回退出。
+- 修复移动端软键盘：`DisplayServer.virtual_keyboard_get_height()` 动态抬高输入区；打开聊天不再自动抢焦点。
+- 修复首页/陪伴页/我的页心情文案不一致，统一由 `_mood_text()` 按好感度输出。
+- 修复 API 入口点击：由带子节点的空 Button 改为直接文本 Button，点击区域稳定。
+- 修复记录页 Tab 背景高度与写日记条重叠：Tab 容器改为 52 高、内容边距 5/6，内容页下移。
+- 修复音乐页空态进度条被误认为满格：按 `cur_title` 与时长双重判断，无音轨时隐藏进度。
+- 新增 `--mobile-open` / `--mobile-shot` 桌面截图参数；截图后退出，Android 自动跳过。
+- 重新导出、签名、安装到 MuMu 联调：首页、聊天、记录、我的、API 展开、音乐、陪伴空间、喂食 Toast、返回键均实测通过。
+
+### 2026-12-06 从 PC 工程拆出独立 Android 伴生版
+
+- 新建 `F:\牛牛手机版`，复制 PC 的模型、贴图、字体、音频、核心脚本和 UI 资源；PC 工程保留桌面版，不把手机页面塞回 PC。
+- 手机版 `project.godot` 改为 540×960 竖屏、GL Compatibility、非透明、非置顶、非无边框。
+- `scripts/core/lifecycle.gd` 增加移动端生命周期：跳过 Windows 窗口、单例、MCP、桌面 UI、相机按宽度适配竖屏。
+- 修复 Android 模板默认没有 `INTERNET` 权限导致聊天“网络没通（3）”：在 `export_presets.cfg` 显式加 `permissions/internet=true` 与 `access_network_state=true`。
+- 修复手机日记读不到刚聊过的内容：`_recent_chat_text` 同时读 `content` 与 `text`，读不到再回退磁盘。
+- 修复手机聊天气泡在 540 宽下溢出：移动端字号 21、最大宽 340；新 UI 进一步改为 17/372。
+- 修复手机日记全文塞进聊天气泡导致超高：移动端聊天只提示“日记写好啦，去「日记」页看全文。”
+- 表情包生成由固定 35 秒刷新改为每 12 秒自动刷新，最多约 108 秒。
+- 生成并实测旧版 `build/牛牛伴生版_1.0.0.apk`；MuMu 安装启动、聊天、日记、表情、音乐、设置日志均通过。
+
+### 2026-12-06 PC 端只做解析修复
+
+- PC 工程 `scripts/core/lifecycle.gd` 的移动端相机常量由不存在的 `Camera3D.KEEP_ASPECT_WIDTH` 改为 `Camera3D.KEEP_WIDTH`；避免 PC 启动时脚本解析失败。
+- PC 桌面逻辑、MCP、Pond、聊天/日记功能未重写；手机端改动全部落在 `F:\牛牛手机版`。
+
