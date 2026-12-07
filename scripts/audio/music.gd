@@ -20,8 +20,8 @@ const INDEX_PATH := "user://music_index.json"   # 文件名 → "歌手 - 歌名
 const DL_DIR := "F:/桌宠音乐"
 
 ## 标题带这些词的不是原版：DJ 版、伴奏、加速慢速这些默认直接藏起来，别挤掉原唱
-const JUNK_WORDS := ["dj", "伴奏", "纯音乐", "remix", "鬼畜", "串烧", "慢速", "加速版", "0.8x", "0.9x", "1.1x", "1.2x", "升调", "降调", "铃声", "一小时", "30分钟"]
-const COVER_WORDS := ["翻唱", "cover", "翻自", "现场", "live", "演唱会", "合唱", "童声", "钢琴版", "吉他版", "八音盒", "口琴", "古筝", "纯享", "曲谱", "鼓谱", "教学", "演奏", "翻弹", "指弹", "架子鼓", "笛子", "舞蹈", "翻拍"]
+const JUNK_WORDS := ["dj", "伴奏", "纯音乐", "remix", "鬼畜", "串烧", "慢速", "加速版", "0.8x", "0.9x", "1.1x", "1.2x", "升调", "降调", "铃声", "一小时", "30分钟", "堵桥"]
+const COVER_WORDS := ["翻唱", "cover", "翻自", "现场", "live", "演唱会", "合唱", "童声", "钢琴版", "吉他版", "八音盒", "口琴", "古筝", "纯享", "曲谱", "鼓谱", "教学", "演奏", "翻弹", "指弹", "架子鼓", "笛子", "舞蹈", "翻拍", "demo", "女生版", "男声版", "阿卡贝拉"]
 
 ## 0 = 原版，1 = 翻唱/现场这种，2 = 明显不是原版（DJ/伴奏/加速…）
 func version_rank(title: String) -> int:
@@ -48,6 +48,7 @@ var cur: Dictionary = {}
 var cur_title := ""
 var cur_src := ""
 var cur_artist := ""
+var cur_rid := ""
 var cur_dur := 0.0
 var last_singer := ""
 var bad_rids := {}
@@ -208,6 +209,29 @@ func search(kw: String, count := 30, page := 0) -> Array:
 	if body.is_empty():
 		return []
 	return _parse_search(body)
+
+
+## QQ 音乐 smartbox 是官方曲库的轻量搜索：只取歌名/歌手，用来判定“谁才是原唱”。
+## 不拿它播放，只当搜索排序的权威元数据，避免把 B 站翻唱/剪辑顶到前面。
+func search_official(kw: String) -> Array:
+	var items: Array = await _qq_search(kw)
+	var out: Array = []
+	var seen := {}
+	for it in items:
+		if not (it is Dictionary):
+			continue
+		var nm := _clean(str(it.get("name", ""))).strip_edges()
+		var sg := _clean(str(it.get("singer", ""))).strip_edges()
+		if nm == "" or sg == "":
+			continue
+		var key := nm.to_lower() + "|" + sg.to_lower()
+		if seen.has(key):
+			continue
+		seen[key] = true
+		out.append({"name": nm, "singer": sg, "mid": str(it.get("mid", ""))})
+		if out.size() >= 4:
+			break
+	return out
 
 
 # ── B站音源 ─────────────────────────────────────────────
@@ -483,7 +507,7 @@ func _field(chunk: String, key: String) -> String:
 	return chunk.substr(i, j - i)
 
 func _clean(s: String) -> String:
-	return s.replace("\\\\u0026", "&").replace("\\u0026", "&").replace("\\", "").replace("&amp;", "&").replace("&nbsp;", " ").strip_edges()
+	return s.replace("\\\\u0026", "&").replace("\\u0026", "&").replace("\\", "").replace("&amp;", "&").replace("&apos;", "'").replace("&#39;", "'").replace("&quot;", "\"").replace("&nbsp;", " ").strip_edges()
 
 ## 取直链：接口回的就是一行纯文本 URL
 func _resolve(rid: String) -> String:
@@ -502,6 +526,7 @@ func _play_index(i: int) -> void:
 	cur_title = str(song.get("name", ""))
 	cur_artist = str(song.get("artist", ""))
 	cur_src = str(song.get("src", "kuwo"))
+	cur_rid = str(song.get("rid", ""))
 	cur_dur = float(song.get("dur", 0.0))
 	emit_signal("track_changed", cur_title, cur_artist)
 	if str(song.get("src", "kuwo")) != "local" and str(song.get("rid", "")) != "":

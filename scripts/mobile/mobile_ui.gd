@@ -170,9 +170,18 @@ var music_volume: HSlider
 var music_search: LineEdit
 var music_results: VBoxContainer
 var music_results_head: Label
-var _music_results_limit := 18
+var _music_results_limit := 100
 var music_results_scroll: ScrollContainer
 var music_results_section: VBoxContainer
+var music_results_top_pad: Control
+var music_results_bottom_pad: Control
+var music_results_empty: Label
+var music_result_pool: Array = []
+var _music_virtual_first := -1
+var _music_virtual_count := 0
+var _music_row_style_cache: Dictionary = {}
+const MUSIC_ROW_H := 70
+const MUSIC_POOL_ROWS := 18
 var music_queue_section: VBoxContainer
 var music_local_section: VBoxContainer
 var music_queue: VBoxContainer
@@ -2311,31 +2320,29 @@ func _build_music() -> void:
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hv.add_theme_constant_override("separation", 0)
 	hv.add_child(_label("音乐", 24, INK, false))
-	hv.add_child(_label("一起听一张纸唱片", 10, MUTED))
+	hv.add_child(_label("一起听一张纸唱片", 11, MUTED))
 	header.add_child(hv)
 	var qbtn := _icon_btn("queue", 36, CARD, INK)
 	qbtn.pressed.connect(func(): _music_switch_tab("queue"))
 	header.add_child(qbtn)
 
-	# 播放区：纸唱片盘 + 折角。高度压到 300，把下半屏留给列表。
-	var player := _paper_panel(CARD, 20, 8)
+	# 播放区：横向紧凑卡，唱片在左、信息在右；高度 136，把大半屏留给列表。
+	var player := _paper_panel(CARD, 18, 8)
 	player.anchor_left = 0.0
 	player.anchor_right = 1.0
 	player.offset_left = 18
 	player.offset_right = -18
-	player.offset_top = _safe_top() + 54
-	player.offset_bottom = _safe_top() + 354
+	player.offset_top = _safe_top() + 50
+	player.offset_bottom = _safe_top() + 186
 	music_page.add_child(player)
 	_add_fold(player, false)
-	var pv := VBoxContainer.new()
-	pv.add_theme_constant_override("separation", 3)
-	player.add_child(pv)
-	var art_box := HBoxContainer.new()
-	art_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	pv.add_child(art_box)
+	var ph := HBoxContainer.new()
+	ph.add_theme_constant_override("separation", 10)
+	player.add_child(ph)
 	var art_panel := Control.new()
-	art_panel.custom_minimum_size = Vector2(122, 122)
-	art_box.add_child(art_panel)
+	art_panel.custom_minimum_size = Vector2(100, 100)
+	art_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ph.add_child(art_panel)
 	# 唱片纹路单独一层，播放时只转纹路，封面不跟着转
 	music_disc_spin = MusicGrooves.new()
 	music_disc_spin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -2346,48 +2353,53 @@ func _build_music() -> void:
 	art_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	art_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art_panel.add_child(art_center)
-	music_album_art = _texture("res://assets/paper/app_icon.png", Vector2(88, 88))
+	music_album_art = _texture("res://assets/paper/app_icon.png", Vector2(74, 74))
 	art_center.add_child(music_album_art)
 	# 纸唱针：细木色小臂，播放时压向唱片
 	music_needle = Line2D.new()
 	music_needle.width = 2.0
 	music_needle.default_color = Color(0.55, 0.40, 0.28, 0.78)
-	music_needle.points = PackedVector2Array([Vector2(0, 0), Vector2(-42, 30)])
-	music_needle.position = Vector2(118, 4)
+	music_needle.points = PackedVector2Array([Vector2(0, 0), Vector2(-34, 26)])
+	music_needle.position = Vector2(96, 4)
 	music_needle.rotation = deg_to_rad(-7)
 	music_needle.z_index = 2
 	art_panel.add_child(music_needle)
 	var needle_dot := Polygon2D.new()
 	needle_dot.polygon = PackedVector2Array([Vector2(-3, -3), Vector2(3, -3), Vector2(3, 3), Vector2(-3, 3)])
 	needle_dot.color = ACCENT
-	needle_dot.position = Vector2(118, 4)
+	needle_dot.position = Vector2(96, 4)
 	needle_dot.z_index = 2
 	art_panel.add_child(needle_dot)
-	music_title = _label("还没有放歌", 17, INK, true)
-	music_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	info.add_theme_constant_override("separation", 2)
+	ph.add_child(info)
+	music_title = _label("还没有放歌", 18, INK, true)
+	music_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	music_title.clip_text = true
 	music_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	music_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pv.add_child(music_title)
-	music_sub = _label("纸唱片在等一首歌", 10, MUTED)
-	music_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	info.add_child(music_title)
+	music_sub = _label("纸唱片在等一首歌", 11, MUTED)
+	music_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	music_sub.clip_text = true
 	music_sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	music_sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pv.add_child(music_sub)
+	info.add_child(music_sub)
 
 	# 进度：2px 细线 + 折纸三角滑块，不再用灰色长条
 	music_progress_track = Control.new()
-	music_progress_track.custom_minimum_size = Vector2(0, 14)
+	music_progress_track.custom_minimum_size = Vector2(0, 12)
 	music_progress_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pv.add_child(music_progress_track)
+	info.add_child(music_progress_track)
 	music_progress = ProgressBar.new()
 	music_progress.min_value = 0.0
 	music_progress.max_value = 1.0
 	music_progress.show_percentage = false
 	music_progress.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	music_progress.offset_top = 6
-	music_progress.offset_bottom = -6
+	music_progress.offset_top = 5
+	music_progress.offset_bottom = -5
 	music_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mbg: StyleBoxFlat = _style(Color("#E8DECE"), 0, Color(0, 0, 0, 0), 0).duplicate()
 	mbg.content_margin_top = 0
@@ -2401,50 +2413,50 @@ func _build_music() -> void:
 	music_progress_knob = Polygon2D.new()
 	music_progress_knob.polygon = PackedVector2Array([Vector2(-3, -2), Vector2(5, 2), Vector2(-3, 6)])
 	music_progress_knob.color = ACCENT
-	music_progress_knob.position = Vector2(0, 6)
+	music_progress_knob.position = Vector2(0, 5)
 	music_progress_track.add_child(music_progress_knob)
 	var times := HBoxContainer.new()
-	times.add_child(_label("", 8, MUTED))
+	times.add_child(_label("", 9, MUTED))
 	var ts := Control.new()
 	ts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	times.add_child(ts)
-	times.add_child(_label("", 8, MUTED))
+	times.add_child(_label("", 9, MUTED))
 	music_cur = times.get_child(0)
 	music_total = times.get_child(2)
-	pv.add_child(times)
+	info.add_child(times)
 	var controls := HBoxContainer.new()
-	controls.alignment = BoxContainer.ALIGNMENT_CENTER
-	controls.add_theme_constant_override("separation", 16)
-	pv.add_child(controls)
-	var prev := _icon_btn("back", 30, CARD, INK, 999)
+	controls.add_theme_constant_override("separation", 10)
+	info.add_child(controls)
+	var prev := _icon_btn("back", 26, CARD, INK, 999)
 	prev.pressed.connect(_music_prev)
 	controls.add_child(prev)
-	music_toggle_btn = _icon_btn("pause", 46, ACCENT, CREAM, 999)
+	music_toggle_btn = _icon_btn("pause", 38, ACCENT, CREAM, 999)
 	music_toggle_btn.pressed.connect(_music_toggle)
 	music_toggle_icon = music_toggle_btn.get_meta("icon_control")
 	controls.add_child(music_toggle_btn)
-	var nxt := _icon_btn("chevron", 30, CARD, INK, 999)
+	var nxt := _icon_btn("chevron", 26, CARD, INK, 999)
 	nxt.pressed.connect(_music_next)
 	controls.add_child(nxt)
-	# 音量收成「图标 + 64px 短条」，放在淡杏纸小条里
-	var vol_paper := _paper_panel(PAPER_CLAY, 10, 0)
-	vol_paper.custom_minimum_size = Vector2(132, 24)
-	vol_paper.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	pv.add_child(vol_paper)
-	var vol_row := HBoxContainer.new()
-	vol_row.add_theme_constant_override("separation", 6)
-	vol_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	vol_paper.add_child(vol_row)
-	vol_row.add_child(_icon("volume", 12, MUTED))
-	music_volume = HSlider.new()
-	music_volume.min_value = 0.0
-	music_volume.max_value = 1.0
-	music_volume.step = 0.01
-	music_volume.custom_minimum_size = Vector2(64, 20)
-	music_volume.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_style_slider(music_volume, true)
-	music_volume.value_changed.connect(_set_music_volume)
-	vol_row.add_child(music_volume)
+	var fav_now := _icon_btn("heart", 28, Color(0, 0, 0, 0), SOFT, 999)
+	fav_now.tooltip_text = "收藏当前歌曲"
+	fav_now.pressed.connect(func():
+		var cur_song := _music_current_song()
+		if cur_song.is_empty():
+			show_toast("先放一首歌再收藏")
+			return
+		_toggle_music_fav(cur_song)
+	)
+	controls.add_child(fav_now)
+	var dl_now := _icon_btn("download", 28, Color(0, 0, 0, 0), MUTED, 999)
+	dl_now.tooltip_text = "下载当前歌曲"
+	dl_now.pressed.connect(func():
+		var cur_song := _music_current_song()
+		if cur_song.is_empty():
+			show_toast("先放一首歌再下载")
+			return
+		_enqueue_music_download(cur_song)
+	)
+	controls.add_child(dl_now)
 	_on_music_track("", "")
 
 	# 搜索：一行输入 + 四枚推荐纸签，不再套蓝卡
@@ -2453,8 +2465,8 @@ func _build_music() -> void:
 	search_card.anchor_right = 1.0
 	search_card.offset_left = 18
 	search_card.offset_right = -18
-	search_card.offset_top = _safe_top() + 360
-	search_card.offset_bottom = _safe_top() + 458
+	search_card.offset_top = _safe_top() + 190
+	search_card.offset_bottom = _safe_top() + 292
 	music_page.add_child(search_card)
 	var search_v := VBoxContainer.new()
 	search_v.add_theme_constant_override("separation", 4)
@@ -2479,15 +2491,15 @@ func _build_music() -> void:
 		cb.pressed.connect(_music_quick_search.bind(str(q)))
 		chips.add_child(cb)
 		chip_i += 1
-	music_status = _label("", 8, MUTED)
+	music_status = _label("", 10, MUTED)
 	music_status.clip_text = true
 	music_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	music_status.anchor_left = 0.0
 	music_status.anchor_right = 1.0
 	music_status.offset_left = 22
 	music_status.offset_right = -22
-	music_status.offset_top = _safe_top() + 460
-	music_status.offset_bottom = _safe_top() + 472
+	music_status.offset_top = _safe_top() + 294
+	music_status.offset_bottom = _safe_top() + 308
 	music_page.add_child(music_status)
 
 	# 结果区：纸白卡，三枚纸签分段；列表自己滚，整页不滚
@@ -2498,7 +2510,7 @@ func _build_music() -> void:
 	results_card.anchor_bottom = 1.0
 	results_card.offset_left = 18
 	results_card.offset_right = -18
-	results_card.offset_top = _safe_top() + 476
+	results_card.offset_top = _safe_top() + 312
 	results_card.offset_bottom = _page_bottom()
 	music_page.add_child(results_card)
 	var rv := VBoxContainer.new()
@@ -2512,7 +2524,7 @@ func _build_music() -> void:
 		tb.pressed.connect(_music_switch_tab.bind(str(spec[1])))
 		tabs.add_child(tb)
 		music_tab_buttons[str(spec[1])] = tb
-	music_results_head = _label("输入歌名，先看 B 站原版", 9, MUTED, true)
+	music_results_head = _label("输入歌名，原唱优先", 11, MUTED, true)
 	music_results_head.clip_text = true
 	music_results_head.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	rv.add_child(music_results_head)
@@ -2529,8 +2541,23 @@ func _build_music() -> void:
 	music_results_section.add_theme_constant_override("separation", 2)
 	rlist.add_child(music_results_section)
 	music_results = VBoxContainer.new()
-	music_results.add_theme_constant_override("separation", 2)
+	music_results.add_theme_constant_override("separation", 0)
 	music_results_section.add_child(music_results)
+	music_results_top_pad = Control.new()
+	music_results_top_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	music_results.add_child(music_results_top_pad)
+	for i in MUSIC_POOL_ROWS:
+		var pool_row := _music_result_row_new(i)
+		pool_row.visible = false
+		music_results.add_child(pool_row)
+		music_result_pool.append(pool_row)
+	music_results_bottom_pad = Control.new()
+	music_results_bottom_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	music_results.add_child(music_results_bottom_pad)
+	music_results_empty = _label("搜一首试试，牛牛会陪你听。", 11, MUTED, false, true)
+	music_results_empty.visible = true
+	music_results_section.add_child(music_results_empty)
+	music_results_scroll.get_v_scroll_bar().value_changed.connect(func(_v): _music_virtual_update())
 	music_queue_section = VBoxContainer.new()
 	music_queue_section.visible = false
 	music_queue_section.add_theme_constant_override("separation", 2)
@@ -4817,23 +4844,24 @@ func _music_key_for_track(title: String, artist: String, src: String) -> String:
 func _set_music_row_visual(row: Control, state: String, text := "") -> void:
 	if row == null or not is_instance_valid(row):
 		return
-	var status = row.get_meta("state_label", null)
-	var spinner = row.get_meta("state_spinner", null)
-	if status != null and is_instance_valid(status):
-		status.text = text
-		status.visible = text != ""
-		status.add_theme_color_override("font_color", DANGER if state == "failed" else (SAGE_DEEP if state == "playing" else MUTED))
-	if spinner != null and is_instance_valid(spinner):
-		spinner.visible = state == "preparing"
-		if spinner.visible:
-			var tw := create_tween().set_loops()
-			tw.tween_property(spinner, "rotation", TAU, 0.8).from(0.0)
+	if row.has_meta("state_label"):
+		var status = row.get_meta("state_label")
+		if status != null and is_instance_valid(status):
+			status.text = text
+			status.visible = text != ""
+			status.add_theme_color_override("font_color", DANGER if state == "failed" else (SAGE_DEEP if state == "playing" else MUTED))
+	if row.has_meta("state_spinner"):
+		var spinner = row.get_meta("state_spinner")
+		if spinner != null and is_instance_valid(spinner):
+			spinner.visible = state == "preparing"
+			if spinner.visible:
+				var tw := create_tween().set_loops()
+				tw.tween_property(spinner, "rotation", TAU, 0.8).from(0.0)
 	if row.has_meta("download_btn"):
 		var dl = row.get_meta("download_btn")
 		if dl != null and is_instance_valid(dl):
 			var song: Dictionary = row.get_meta("song_data")
 			dl.visible = state != "playing" or str(song.get("src", "")) != "local"
-
 
 
 func _music_spin(playing: bool) -> void:
@@ -4920,56 +4948,172 @@ func _music_search_now() -> void:
 		if music_status:
 			music_status.text = "缓存命中 · 10 分钟内不重复请求"
 		return
-	# 第一步：酷我可播结果先上屏（一般 1 秒内），不让用户盯着空列表
-	var kuwo: Array = await host.music.search(q, 60)
+	# 只搜酷我可播结果；QQ 官方元数据只用来判定“谁是原唱”，不再让 B 站视频混进结果。
+	var kuwo: Array = await host.music.search(q, 40)
 	if gen != _music_search_gen:
 		return
-	kuwo = _music_sort_kuwo(kuwo)
-	_reset_music_results(kuwo)
 	if music_status:
-		music_status.text = "先给你 %d 首可播的 · B 站原版马上补上" % kuwo.size()
-	# 第二步：B 站第 1 页到了只整表重排这一次，之后不再整表重建
-	var bili1: Array = await _music_get_bili_cached(q, 1)
+		music_status.text = "正在按原唱校正「%s」…" % q
+	var ranked: Array = await _music_sort_kuwo(kuwo, q)
 	if gen != _music_search_gen:
 		return
-	var merged := _music_merge_bili_kuwo(kuwo, bili1)
-	_reset_music_results(merged)
-	_music_search_cache[q] = {"time": now, "data": merged.duplicate(true)}
+	_reset_music_results(ranked)
+	_music_search_cache[q] = {"time": now, "data": ranked.duplicate(true)}
 	_music_search_busy = false
-	if music_status:
-		# 结果数已经在列表头，状态行只在搜索/准备时出现。
-		music_status.text = ""
-	if merged.is_empty():
-		var empty := _paper_panel(CARD, 12, 0)
-		empty.custom_minimum_size = Vector2(0, 120)
-		var ev := VBoxContainer.new()
-		ev.add_theme_constant_override("separation", 6)
-		empty.add_child(ev)
-		ev.add_child(_label("没有找到「%s」" % q, 12, INK, true))
-		ev.add_child(_label("换一个歌名，或者只输歌手试试。", 9, MUTED))
-		var retry := _text_button("再搜一次", false, 34)
-		retry.pressed.connect(_music_search_now)
-		ev.add_child(retry)
-		music_results.add_child(empty)
+	if ranked.is_empty():
 		if music_status:
-			music_status.text = "没有结果 · 检查网络或换关键词"
+			music_status.text = "没有找到「%s」· 换个关键词或只输歌手" % q
+		_music_update_results_head()
 		return
+	if music_status:
+		music_status.text = ""
+	_music_update_results_head()
 	if music_results_scroll:
 		music_results_scroll.scroll_vertical = 0
-	_music_fetch_more_bili(gen, q, kuwo)
+	_music_virtual_update(true)
+	print("[音乐] 结果页 nodes=%d draw_calls=%d" % [_count_nodes(music_page), int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
 
 
-func _music_sort_kuwo(list: Array) -> Array:
+func _music_sort_kuwo(list: Array, q := "") -> Array:
+	var official: Array = []
+	if host.music != null and q != "" and host.music.has_method("search_official"):
+		official = await host.music.search_official(q)
+	var offs: Array = []
+	for o in official:
+		if not (o is Dictionary):
+			continue
+		offs.append({
+			"norm": _music_norm_title(str(o.get("name", ""))),
+			"artist": _music_artist_key(str(o.get("singer", ""))),
+			"name": str(o.get("name", "")),
+			"singer": str(o.get("singer", ""))
+		})
+	var off_titles := {}
+	for o in offs:
+		var on: String = str(o["norm"])
+		if on != "" and not off_titles.has(on):
+			off_titles[on] = str(o["artist"])
+	var used_off := {}
 	var out: Array = []
 	var i := 0
 	for item in list:
-		if item is Dictionary:
-			var s: Dictionary = item
+		if not (item is Dictionary):
+			continue
+		var s: Dictionary = item
+		s["name"] = _music_html_clean(str(s.get("name", "")))
+		s["artist"] = _music_html_clean(str(s.get("artist", "")))
+		var norm := _music_norm_title(str(s.get("name", "")))
+		var artist_key := _music_artist_key(str(s.get("artist", "")))
+		var dur: float = float(s.get("dur", 0.0))
+		if dur > 0.0 and dur < 30.0:
+			continue
+		var ver: int = int(host.music.version_rank(str(s.get("name", ""))) if host.music != null else 0)
+		# 同名但换歌手＝翻唱，别继续标“正版”。
+		if ver == 0 and off_titles.has(norm):
+			var off_artist: String = str(off_titles[norm])
+			if off_artist == "" or off_artist != artist_key:
+				ver = 1
+		s["ver"] = ver
+		var hit := false
+		if ver == 0:
+			for o in offs:
+				if str(o["norm"]) == "" or str(o["norm"]) != norm:
+					continue
+				if str(o["artist"]) == "":
+					hit = str(s.get("artist", "")) == "" or str(s.get("artist", "")) == "空" or str(s.get("artist", "")) == "未知歌手"
+				else:
+					hit = artist_key == str(o["artist"])
+				if hit:
+					break
+		if hit:
+			if used_off.has(norm):
+				hit = false
+			else:
+				used_off[norm] = true
+		if hit:
+			s["official"] = true
+			s["sort"] = -1
+		elif ver == 0:
+			s["official"] = false
+			s["sort"] = 1
+		else:
+			s["official"] = false
 			s["sort"] = 2
-			s["order"] = i
-			out.append(s)
-			i += 1
+		s["order"] = i
+		out.append(s)
+		i += 1
+	# 去掉酷我模糊搜索带出来的无关歌：歌名或歌手必须真的命中关键词。
+	var qn := _music_norm_title(q)
+	var qk := _music_artist_key(q)
+	var mood := qn in ["轻音乐", "纯音乐", "夜晚", "牛牛喜欢", "放松", "助眠"]
+	if qn != "" and not mood:
+		var kept: Array = []
+		for s in out:
+			if bool(s.get("official", false)) or _music_query_hit(s, qn, qk):
+				kept.append(s)
+		out = kept
+	# 有足够干净结果时，把 DJ/伴奏/教学等杂项沉底，不让它们继续占屏。
+	var clean_n := 0
+	for s in out:
+		if int(s.get("ver", 0)) == 0:
+			clean_n += 1
+	if clean_n >= 8:
+		var clean_out: Array = []
+		for s in out:
+			if int(s.get("ver", 0)) < 1:
+				clean_out.append(s)
+		out = clean_out
+	out.sort_custom(_sort_music_results)
+	print("[音乐] %s：酷我命中 %d 首，官方原唱 %d 条" % [q, out.size(), offs.size()])
 	return out
+
+
+func _music_query_hit(song: Dictionary, qn: String, qk: String) -> bool:
+	var t := _music_norm_title(str(song.get("name", "")))
+	var ar := _music_norm_title(str(song.get("artist", "")))
+	if t != "" and (t.contains(qn) or (t.length() >= 2 and qn.contains(t))):
+		return true
+	# 歌手只认完整相等，不用 contains：合唱串里带了 Annie 不代表这首歌是 Annie 唱的。
+	if ar != "" and ar == qn:
+		return true
+	if qk != "" and _music_artist_key(str(song.get("artist", ""))) == qk:
+		return true
+	return false
+
+
+func _music_artist_key(raw: String) -> String:
+	var low := raw.to_lower()
+	for sep in ["###", "/", "、", "，", ",", "feat", "ft."]:
+		if low.contains(sep):
+			low = low.split(sep)[0]
+	var s := ""
+	for ch in low:
+		var code := ch.unicode_at(0)
+		if (code >= 97 and code <= 122) or (code >= 48 and code <= 57) or (code >= 0x4E00 and code <= 0x9FFF):
+			s += ch
+	var aliases := {
+		"jaychou": "jaychou", "周杰伦": "jaychou",
+		"bandari": "bandari", "班得瑞": "bandari",
+		"jjlin": "jjlin", "林俊杰": "jjlin",
+		"easonchan": "easonchan", "陈奕迅": "easonchan",
+		"gem": "gem", "邓紫棋": "gem", "邓紫琪": "gem",
+		"mayday": "mayday", "五月天": "mayday",
+		"jolintsai": "jolintsai", "蔡依林": "jolintsai",
+		"stefaniesun": "stefaniesun", "孙燕姿": "stefaniesun",
+		"fishleong": "fishleong", "梁静茹": "fishleong",
+		"hebetien": "hebetien", "田馥甄": "hebetien",
+		"wanglehom": "wanglehom", "王力宏": "wanglehom",
+		"jokerxue": "jokerxue", "薛之谦": "jokerxue",
+		"maobuyi": "maobuyi", "毛不易": "maobuyi",
+		"lironghao": "lironghao", "李荣浩": "lironghao",
+		"silencewang": "silencewang", "汪苏泷": "silencewang",
+		"xusong": "xusong", "许嵩": "xusong",
+		"zhoushen": "zhoushen", "周深": "zhoushen",
+		"jasonzhang": "jasonzhang", "张杰": "jasonzhang"
+	}
+	if s == "空" or s == "未知歌手" or s == "unknown":
+		return ""
+	return str(aliases.get(s, s))
 
 
 func _music_fetch_more_bili(gen: int, q: String, kuwo: Array) -> void:
@@ -5018,10 +5162,10 @@ func _music_absorb_bili(more: Array, kuwo: Array) -> Array:
 func _music_update_results_head() -> void:
 	var show_n := mini(_music_results_data.size(), _music_results_limit)
 	if music_results_head:
-		music_results_head.text = "B站原版优先 · 显示 %d/%d 首" % [show_n, _music_results_data.size()]
+		music_results_head.text = "原唱优先 · 显示 %d/%d 首" % [show_n, _music_results_data.size()]
 	if music_footer_btn != null and is_instance_valid(music_footer_btn):
 		var left := maxi(0, _music_results_data.size() - _music_results_limit)
-		music_footer_btn.text = "还有 %d 首 · 点这里继续展开" % left if left > 0 else "已经到底 · %d 首" % _music_results_data.size()
+		music_footer_btn.text = "展开更多 · 还有 %d 首" % left if left > 0 else "已经到底 · %d 首" % _music_results_data.size()
 
 
 func _music_get_bili_cached(q: String, page: int) -> Array:
@@ -5207,30 +5351,11 @@ func _music_norm_title(s: String) -> String:
 
 
 func _music_show_skeleton() -> void:
-	if music_results == null:
-		return
-	_music_build_gen += 1
-	for c in music_results.get_children():
-		c.queue_free()
+	# 骨架屏不再销毁虚拟列表的行池；只在标题处提示，旧结果保留到新结果回来。
 	if music_results_head:
-		music_results_head.text = "正在找原版…"
-	for i in range(5):
-		var row := _paper_panel(CARD, 8, 0)
-		row.custom_minimum_size = Vector2(0, 44)
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 7)
-		row.add_child(h)
-		var stamp := ColorRect.new()
-		stamp.color = LINE
-		stamp.custom_minimum_size = Vector2(34, 34)
-		stamp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		h.add_child(stamp)
-		var v := VBoxContainer.new()
-		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		v.add_child(_label("正在搜索…", 9, SOFT))
-		v.add_child(_label("B站原版优先，酷我可播回退", 8, MUTED))
-		h.add_child(v)
-		music_results.add_child(row)
+		music_results_head.text = "正在找原唱…"
+	if music_footer_btn != null and is_instance_valid(music_footer_btn):
+		music_footer_btn.visible = false
 
 
 func _music_key(s: Dictionary) -> String:
@@ -5324,7 +5449,13 @@ func _music_badge(song: Dictionary) -> String:
 		return "B站音频"
 	if src == "local":
 		return "本地"
-	return "酷我"
+	if bool(song.get("official", false)):
+		return "原唱"
+	if int(song.get("ver", 0)) == 1:
+		return "翻唱"
+	if int(song.get("ver", 0)) >= 2:
+		return "音频"
+	return "正版"
 
 
 func _music_src_color(src: String) -> Color:
@@ -5375,6 +5506,13 @@ func _music_switch_tab(key: String) -> void:
 		_refresh_music_local()
 
 
+func _music_current_song() -> Dictionary:
+	if host.music == null:
+		return {}
+	var c = host.music.cur
+	return c if c is Dictionary else {}
+
+
 func _music_fav_key(song: Dictionary) -> String:
 	var src := str(song.get("src", ""))
 	if src == "local":
@@ -5402,7 +5540,7 @@ func _toggle_music_fav(song: Dictionary) -> void:
 
 
 func _refresh_music_row_state() -> void:
-	# 切歌/收藏只改现有行的书签、底色和状态，不再把几千个节点整表重建。
+	# 切歌/收藏只改现有行的底色和按钮，不再把整张表重建。
 	for box in [music_results, music_queue, music_local]:
 		if box == null:
 			continue
@@ -5412,16 +5550,25 @@ func _refresh_music_row_state() -> void:
 			var song: Dictionary = row.get_meta("song_data")
 			var now := _music_row_is_current(song)
 			row.add_theme_stylebox_override("panel", _music_row_style(CARD_ALT if now else CARD))
-			var bm = row.get_meta("bookmark")
-			if bm != null and is_instance_valid(bm):
-				bm.visible = now
-			var fav = row.get_meta("fav_btn")
-			if fav != null and is_instance_valid(fav):
-				var fav_color: Color = CLAY if _is_music_fav(song) else SOFT
-				var ic = fav.get_meta("icon_control")
-				if ic != null and is_instance_valid(ic):
-					ic.setup("heart", fav_color, 1.7)
-				fav.tooltip_text = "取消收藏" if _is_music_fav(song) else "收藏"
+			if row.has_meta("bookmark"):
+				var bm = row.get_meta("bookmark")
+				if bm != null and is_instance_valid(bm):
+					bm.visible = now
+			if row.has_meta("fav_btn"):
+				var fav = row.get_meta("fav_btn")
+				if fav != null and is_instance_valid(fav):
+					var fav_color: Color = CLAY if _is_music_fav(song) else SOFT
+					var ic = fav.get_meta("icon_control")
+					if ic != null and is_instance_valid(ic):
+						ic.setup("heart", fav_color, 1.7)
+					fav.tooltip_text = "取消收藏" if _is_music_fav(song) else "收藏"
+			if row.has_meta("play_btn"):
+				var play = row.get_meta("play_btn")
+				if play != null and is_instance_valid(play):
+					var playing_now := now and host.music != null and bool(host.music.is_playing())
+					_swap_icon(play, "pause" if playing_now else "play", CREAM)
+					play.disabled = not bool(song.get("playable", true))
+					play.tooltip_text = "暂停" if playing_now else "播放"
 			var st := _music_row_state(song)
 			_set_music_row_visual(row, str(st[0]), str(st[1]))
 
@@ -5436,13 +5583,159 @@ func _load_music_favs() -> void:
 
 
 func _music_row_style(bg: Color) -> StyleBoxFlat:
-	# 行内边距比普通卡片小：58 高的行要装下封面 + 两行字，不能被 12px 上下边距撑成 76。
-	var sb := _style(bg, 8, LINE, 1, 0)
+	# 行内边距固定；样式缓存在字典里，14 个虚拟行复用同一份 StyleBox，不重复分配。
+	var key := bg.to_html()
+	if _music_row_style_cache.has(key):
+		return _music_row_style_cache[key]
+	var sb := _style(bg, 9, LINE, 1, 0)
 	sb.content_margin_left = 10
 	sb.content_margin_right = 10
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 4
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	_music_row_style_cache[key] = sb
 	return sb
+
+
+func _music_cover_style(bg: Color) -> StyleBoxFlat:
+	var key := bg.to_html()
+	if _music_row_style_cache.has("cover|" + key):
+		return _music_row_style_cache["cover|" + key]
+	var sb := _style(bg, 9, LINE, 1, 0)
+	sb.content_margin_left = 0
+	sb.content_margin_right = 0
+	sb.content_margin_top = 0
+	sb.content_margin_bottom = 0
+	_music_row_style_cache["cover|" + key] = sb
+	return sb
+
+
+func _music_result_row_new(slot: int) -> PanelContainer:
+	# 列表虚拟化行：只建 18 个固定行，滚动时复用；行上只有一个明确的播放按钮。
+	var row := PanelContainer.new()
+	row.add_theme_stylebox_override("panel", _music_row_style(CARD))
+	row.custom_minimum_size = Vector2(0, MUSIC_ROW_H)
+	row.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.set_meta("slot", slot)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	row.add_child(h)
+	var cover := _paper_panel(CLAY, 9, 0)
+	cover.custom_minimum_size = Vector2(44, 44)
+	cover.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cover.add_theme_stylebox_override("panel", _music_cover_style(CLAY))
+	h.add_child(cover)
+	var glyph := _label("♪", 16, CREAM, true)
+	glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cover.add_child(glyph)
+	var copy := VBoxContainer.new()
+	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	copy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	copy.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(copy)
+	var title := _label("", 14, INK, true)
+	title.clip_text = true
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	copy.add_child(title)
+	var meta := _label("", 11, MUTED)
+	meta.clip_text = true
+	meta.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	copy.add_child(meta)
+	var play := _icon_btn("play", 36, ACCENT, CREAM, 999)
+	play.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	play.tooltip_text = "播放"
+	play.pressed.connect(func(): _play_song_data(row.get_meta("song_data", {})))
+	h.add_child(play)
+	row.set_meta("cover", cover)
+	row.set_meta("glyph", glyph)
+	row.set_meta("title_label", title)
+	row.set_meta("meta_label", meta)
+	row.set_meta("play_btn", play)
+	return row
+
+
+func _music_fill_result_row(row: PanelContainer, song: Dictionary, idx: int) -> void:
+	row.visible = true
+	row.set_meta("song_data", song.duplicate(true))
+	row.set_meta("song_index", idx)
+	var now := _music_row_is_current(song)
+	row.add_theme_stylebox_override("panel", _music_row_style(CARD_ALT if now else CARD))
+	var official := bool(song.get("official", false))
+	var cover = row.get_meta("cover")
+	if cover != null:
+		cover.add_theme_stylebox_override("panel", _music_cover_style(SAGE if official else _music_src_color(str(song.get("src", "kuwo")))))
+	var glyph = row.get_meta("glyph")
+	if glyph != null:
+		glyph.text = "原" if official else "♪"
+	var title = row.get_meta("title_label")
+	if title != null:
+		title.text = _music_display_name(song)
+		title.add_theme_color_override("font_color", SAGE_DEEP if official else INK)
+	var dur := float(song.get("dur", 0.0))
+	var meta_text := "%s · %s · %s" % [
+		str(song.get("artist", "")) if str(song.get("artist", "")) != "" else "未知歌手",
+		_fmt_time(dur) if dur > 0.0 else "—",
+		_music_badge(song)
+	]
+	var meta = row.get_meta("meta_label")
+	if meta != null:
+		meta.text = meta_text
+	var play = row.get_meta("play_btn")
+	if play != null:
+		var playing := now and host.music != null and bool(host.music.is_playing())
+		_swap_icon(play, "pause" if playing else "play", CREAM)
+		play.disabled = not bool(song.get("playable", true))
+		play.tooltip_text = "暂停" if playing else "播放"
+
+
+func _music_virtual_update(force := false) -> void:
+	if music_results_scroll == null or music_results == null or music_result_pool.is_empty():
+		return
+	var show_n := mini(_music_results_data.size(), _music_results_limit)
+	if show_n <= 0:
+		_music_virtual_first = -1
+		_music_virtual_count = 0
+		for row in music_result_pool:
+			row.visible = false
+		if music_results_top_pad:
+			music_results_top_pad.custom_minimum_size = Vector2(0, 0)
+		if music_results_bottom_pad:
+			music_results_bottom_pad.custom_minimum_size = Vector2(0, 0)
+		if music_results_empty:
+			music_results_empty.visible = true
+			music_results_empty.text = "没有找到可播的版本，换个关键词试试。"
+		_music_update_footer()
+		return
+	if music_results_empty:
+		music_results_empty.visible = false
+	var view_h: float = maxf(120.0, music_results_scroll.size.y)
+	var page_rows := maxi(3, int(floor(view_h / float(MUSIC_ROW_H))) - 1)
+	page_rows = mini(page_rows, 6)
+	var first := int(floor(maxf(0.0, float(music_results_scroll.scroll_vertical)) / float(MUSIC_ROW_H * page_rows))) * page_rows
+	if first + MUSIC_POOL_ROWS > show_n:
+		first = maxi(0, show_n - MUSIC_POOL_ROWS)
+	first = clampi(first, 0, maxi(0, show_n - 1))
+	var vis := mini(MUSIC_POOL_ROWS, show_n - first)
+	if not force and first == _music_virtual_first and vis == _music_virtual_count:
+		pass
+	else:
+		_music_virtual_first = first
+		_music_virtual_count = vis
+		for i in music_result_pool.size():
+			var row: PanelContainer = music_result_pool[i]
+			if i < vis:
+				_music_fill_result_row(row, _music_results_data[first + i], first + i)
+			else:
+				row.visible = false
+	if music_results_top_pad:
+		music_results_top_pad.custom_minimum_size = Vector2(0, first * MUSIC_ROW_H)
+	if music_results_bottom_pad:
+		music_results_bottom_pad.custom_minimum_size = Vector2(0, maxi(0, show_n - first - vis) * MUSIC_ROW_H)
+	_music_update_footer()
 
 
 func _music_row(song: Dictionary, index: int, list: Array, mode := "results") -> PanelContainer:
@@ -5497,7 +5790,7 @@ func _music_row(song: Dictionary, index: int, list: Array, mode := "results") ->
 	copy_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	copy_v.add_theme_constant_override("separation", 0)
 	copy.add_child(copy_v)
-	var title := _label(_music_display_name(song), 11, INK, true)
+	var title := _label(_music_display_name(song), 12, INK, true)
 	title.clip_text = true
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5508,7 +5801,7 @@ func _music_row(song: Dictionary, index: int, list: Array, mode := "results") ->
 		_fmt_time(dur) if dur > 0.0 else "—",
 		_music_badge(song)
 	]
-	var meta := _label(meta_text, 9, MUTED)
+	var meta := _label(meta_text, 10, MUTED)
 	meta.clip_text = true
 	meta.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5526,7 +5819,7 @@ func _music_row(song: Dictionary, index: int, list: Array, mode := "results") ->
 	progress.add_theme_stylebox_override("fill", _style(CLAY, 0, Color(0, 0, 0, 0), 0, 0))
 	copy_v.add_child(progress)
 	h.add_child(copy)
-	var state := _label("", 8, MUTED, true)
+	var state := _label("", 9, MUTED, true)
 	state.custom_minimum_size = Vector2(38, 0)
 	state.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	state.visible = false
@@ -5562,19 +5855,12 @@ func _music_row(song: Dictionary, index: int, list: Array, mode := "results") ->
 	row.set_meta("bookmark", bookmark)
 	row.set_meta("fav_btn", fav)
 	row.set_meta("state_label", state)
+	row.set_meta("state_spinner", null)
 	var st := _music_row_state(song)
 	if st[1] != "":
 		_set_music_row_visual(row, str(st[0]), str(st[1]))
-	var tap := func(ev):
-		var pressed := false
-		if ev is InputEventMouseButton:
-			pressed = ev.pressed
-		elif ev is InputEventScreenTouch:
-			pressed = ev.pressed
-		if pressed:
-			_music_row_press(row, true)
-			_play_song_data(song)
-	cover.gui_input.connect(tap)
+	# 封面不再响应点击：列表滑动时手指落在封面上不会误触播放，
+	# 想播放只能点行内明确的按钮或整行（队列/本地曲库保留整行点击）。
 	return row
 
 
@@ -5599,6 +5885,11 @@ func _music_row_press(row: Control, down: bool) -> void:
 
 
 func _music_row_is_current(song: Dictionary) -> bool:
+	# 同名不同版本（KTV/伴奏/现场）不能整片都标“播放中”，优先用 rid 判断。
+	var cur_id := str(host.music.cur_rid) if host.music != null else ""
+	var rid := str(song.get("rid", ""))
+	if cur_id != "" and rid != "":
+		return rid == cur_id
 	if str(song.get("name", "")) != music_anim_name:
 		return false
 	var src := str(song.get("src", ""))
@@ -5723,7 +6014,7 @@ func _reset_music_results(data: Array) -> void:
 	for s in data:
 		if s is Dictionary:
 			_music_seen_keys[_music_key(s)] = true
-	_music_results_limit = 18
+	_music_results_limit = 100
 	_refresh_music_results()
 
 
@@ -5754,75 +6045,62 @@ func _enqueue_music_rows(items: Array) -> void:
 func _refresh_music_results() -> void:
 	if music_results == null:
 		return
+	# 虚拟列表：数据换了只重排可视窗口，不再清空/重建整张表。
 	_music_build_gen += 1
 	_music_build_queue.clear()
 	_music_build_cursor = 0
 	_music_dl_rows.clear()
-	for c in music_results.get_children():
-		music_results.remove_child(c)
-		c.queue_free()
-	if _music_results_data.is_empty():
-		if music_results_head:
-			music_results_head.text = "先搜一首，B 站原版优先"
-		music_results.add_child(_label("搜一首试试，牛牛会陪你听。", 10, MUTED, false, true))
-		return
-	var show_n := mini(_music_results_data.size(), _music_results_limit)
+	_music_virtual_first = -1
 	if music_results_head:
-		music_results_head.text = "B站原版优先 · 显示 %d/%d 首" % [show_n, _music_results_data.size()]
-	for i in range(show_n):
-		_music_build_queue.append({"song": _music_results_data[i], "index": i})
-	_music_build_step(_music_build_gen)
+		var show_n := mini(_music_results_data.size(), _music_results_limit)
+		if _music_results_data.is_empty():
+			music_results_head.text = "原唱优先 · 搜一首开始"
+		else:
+			music_results_head.text = "原唱优先 · 显示 %d/%d 首" % [show_n, _music_results_data.size()]
+	if music_results_scroll:
+		music_results_scroll.scroll_vertical = 0
+	_music_virtual_update(true)
+	_music_update_footer()
+
+
+func _music_update_footer() -> void:
+	if music_results == null:
+		return
+	if music_footer_btn == null or not is_instance_valid(music_footer_btn):
+		var foot := Button.new()
+		foot.focus_mode = Control.FOCUS_NONE
+		foot.custom_minimum_size = Vector2(0, 40)
+		foot.add_theme_font_override("font", font)
+		foot.add_theme_font_size_override("font_size", 11)
+		foot.add_theme_color_override("font_color", MUTED)
+		foot.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		foot.add_theme_stylebox_override("hover", StyleBoxEmpty.new())
+		foot.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
+		foot.pressed.connect(func():
+			var more := _music_results_data.size() - _music_results_limit
+			if more <= 0:
+				return
+			_music_results_limit += 18
+			_music_virtual_first = -1
+			_music_virtual_update(true)
+			_music_update_footer()
+		)
+		music_results.add_child(foot)
+		music_footer_btn = foot
+	var left := maxi(0, _music_results_data.size() - _music_results_limit)
+	music_footer_btn.visible = left > 0
+	music_footer_btn.text = "展开更多 · 还有 %d 首" % left if left > 0 else "已经到底 · %d 首" % _music_results_data.size()
 
 
 func _music_add_footer() -> void:
-	if music_results == null:
-		return
-	var left := maxi(0, _music_results_data.size() - _music_results_limit)
-	var foot := Button.new()
-	foot.focus_mode = Control.FOCUS_NONE
-	foot.custom_minimum_size = Vector2(0, 32)
-	foot.add_theme_font_override("font", font)
-	foot.add_theme_font_size_override("font_size", 9)
-	foot.add_theme_color_override("font_color", MUTED)
-	foot.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
-	foot.add_theme_stylebox_override("hover", StyleBoxEmpty.new())
-	foot.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
-	foot.text = "还有 %d 首 · 点这里继续展开" % left if left > 0 else "已经到底 · %d 首" % _music_results_data.size()
-	foot.set_meta("music_footer", true)
-	foot.pressed.connect(func():
-		var more := _music_results_data.size() - _music_results_limit
-		if more <= 0:
-			return
-		_music_results_limit += 18
-		_refresh_music_results()
-	)
-	music_results.add_child(foot)
-	music_footer_btn = foot
+	_music_update_footer()
 
 
 func _music_build_step(gen: int) -> void:
-	if gen != _music_build_gen or music_results == null:
+	if gen != _music_build_gen:
 		return
-	while _music_build_cursor < _music_build_queue.size():
-		var made := 0
-		while _music_build_cursor < _music_build_queue.size() and made < 6:
-			var item: Dictionary = _music_build_queue[_music_build_cursor]
-			_music_build_cursor += 1
-			music_results.add_child(_music_row(item["song"], int(item["index"]), _music_results_data))
-			made += 1
-		if _music_build_cursor >= _music_build_queue.size():
-			print("[音乐] 建行 %d / 数据 %d" % [music_results.get_child_count(), _music_results_data.size()])
-			if not music_results.get_children().is_empty() and not music_results.get_child(music_results.get_child_count() - 1).has_meta("music_footer"):
-				var footer_marker := Control.new()
-				footer_marker.set_meta("music_footer", true)
-				footer_marker.custom_minimum_size = Vector2(0, 0)
-				footer_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				music_results.add_child(footer_marker)
-				_music_add_footer()
-			break
-		await get_tree().process_frame
-		if gen != _music_build_gen:
-			return
+	_music_virtual_update(true)
+	_music_update_footer()
 
 
 func _set_music_download_row(dl_key: String, pct: float) -> void:
