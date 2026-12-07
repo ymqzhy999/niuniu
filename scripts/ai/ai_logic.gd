@@ -308,6 +308,9 @@ static func _finish_image_ok(host, img: Image)-> void:
 		if host.gen_path == "":
 			host._finish_image_error("表情包缩略图保存失败")
 			return
+		# 记下这张表情的情绪标签，聊天里随机配图时按话题优先挑。
+		if host.has_method("_sticker_write_tags"):
+			host._sticker_write_tags(path, host._sticker_tags_from_text(prompt))
 	else:
 		if img.save_png(path) == OK:
 			host.gen_path = path

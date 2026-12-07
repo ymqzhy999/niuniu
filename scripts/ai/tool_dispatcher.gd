@@ -207,6 +207,7 @@ static func _chat(host, text: String) -> void:
 	if t == "":
 		t = "哞？"
 	host.msgs.append({"role": "assistant", "content": t})
+	host.last_niuniu_say = t
 	host._append_chat("牛牛", t, Color(0.86, 0.94, 0.9))
 	var said_song = host._extract_song(t)
 	if said_song != "":

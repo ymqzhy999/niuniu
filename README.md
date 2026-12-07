@@ -5,17 +5,17 @@
 - 工程根目录：`F:\牛牛手机版`
 - Godot：4.7.2 stable
 - 包名：`com.niuniu.companion`
-- 当前构建：`build/niuniu.apk`（v4.1.4「聊天表情夹版」）
-- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.4.apk`
-- 版本：versionCode 9 / versionName 4.1.4
-- APK：116,573,225 bytes，SHA256 `5FE442DF1CFA30A4792169652B48D5FC10168377A3625D41F8A7C50F6ED36509`
+- 当前构建：`build/niuniu.apk`（v4.1.5「表情随聊版」）
+- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.5.apk`
+- 版本：versionCode 10 / versionName 4.1.5
+- APK：116,581,417 bytes，SHA256 `0AE048AD65A0FF87FC03664D527A6BD4E82C96706238FA8186BE8380BDFE60FE`
 - 数据保留：`package/retain_data_on_uninstall=true`，更新同包名 + 同签名会保留 `user://data/`；卸载时 Android 10+ 会提供“保留应用数据”选项
 - 设计分辨率：540×960，竖屏，`canvas_items` + `expand`
 - 渲染：GL Compatibility，保证模拟器和中低端手机能跑
 
 > ⚠️ 构建说明：按用户要求，`assets/default_keys.cfg` 已打进 APK，用于首次启动自动填 Key；这意味着 APK 里能提取到 Key。**仅限自用，不要公开发布或发给别人**。若要公开分发，先清空 seed 文件并改成让用户自己填 Key。
 >
-> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。本地已生成 `build/niuniu-v4.1.4-nokey.apk` 并清空 `api_key` / `agnes_key`，116,573,225 bytes，SHA256 `2C2378551EC3EC90EF485620ECF9636A62C56DE0F9E63D2ED8021DFA2DFBD31F`；安装后需在设置里填 Key。本地自用完整版是上面的 116,573,225 bytes / `5FE4...`。
+> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。本地已生成 `build/niuniu-v4.1.5-nokey.apk` 并清空 `api_key` / `agnes_key`，116,581,417 bytes，SHA256 `C10768EEAB6E6D43AA82B2F1789AB720B1FCA98C39A7D79161154A58B3FF78EF`；安装后需在设置里填 Key。本地自用完整版是上面的 116,581,417 bytes / `0AE0...`。
 
 ---
 
@@ -25,10 +25,10 @@
 
 | 范围 | 文件数 | 物理行 | 有效代码 |
 |---|---:|---:|---:|
-| 全部 GDScript | 61 | 22,067 | 19,292 |
-| 手机模块 `scripts/mobile/` | 12 | 7,351 | 6,428 |
-| 其中主 UI `mobile_ui.gd` | 1 | 4,758 | — |
-| 图片收藏/表情 `gallery.gd` | 1 | 267 | — |
+| 全部 GDScript | 61 | 22,341 | 19,535 |
+| 手机模块 `scripts/mobile/` | 12 | 7,458 | 6,524 |
+| 其中主 UI `mobile_ui.gd` | 1 | 4,770 | — |
+| 图片收藏/表情 `gallery.gd` | 1 | 362 | — |
 | 主题配置 `paper_theme.gd` | 1 | 24 | — |
 
 说明：3D 模型、动画、聊天/日记/表情/音乐/设置大部分从 PC 工程复制复用；本轮在复用之上重写了手机页面层，并新增亲密值、商店、主动找、牛牛日记、图片收藏、表情模板等移动模块。
@@ -84,10 +84,10 @@ $env:ANDROID_SDK_ROOT='F:\AndroidBuild\sdk'
 当前 APK：
 
 - `build/niuniu.apk`
-- 116,573,225 bytes
-- SHA256：`5FE442DF1CFA30A4792169652B48D5FC10168377A3625D41F8A7C50F6ED36509`
-- versionCode 9 / versionName 4.1.4；含 arm64-v8a / armeabi-v7a / x86_64
-- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.4.apk`（同 hash）
+- 116,581,417 bytes
+- SHA256：`0AE048AD65A0FF87FC03664D527A6BD4E82C96706238FA8186BE8380BDFE60FE`
+- versionCode 10 / versionName 4.1.5；含 arm64-v8a / armeabi-v7a / x86_64
+- 交付副本：`build/牛牛伴生版_性能优化版_v4.1.5.apk`（同 hash）
 - 本轮把 `build/` 加入 `.gdignore`，构建不再把截图素材打进 APK；包体从 126.4 MB 降到 116.5 MB。
 
 ---
@@ -138,14 +138,14 @@ Key 的来源与风险：`assets/default_keys.cfg` 会在首次启动时 seed �
 > 视觉基线：米白纸底 `#F3EEE4`、纸白卡 `#FFFBF2`、深墨文字 `#2E2921`、陶土强调色 `#A85F37`、鼠尾草绿状态色；辅助文字 `MUTED #6E6353` / `SOFT #786A57`（对纸白卡 5.69:1 / 5.09:1）。颜色统一由 `scripts/mobile/paper_theme.gd` 提供，纸片卡 14–18 圆角、四层折角（纸影 + 背面色 + 折面高光 + 折痕线）、少量纸胶带。不是玻璃拟态，也不是粉色奶油风。
 
 - **首页**：3D 牛牛全身主视觉；顶部问候、日期、陪伴状态；思考纸卡；主 CTA「和牛牛聊聊」；「摸摸 / 小卖部 / 唱歌 / 休息」四动作；音乐时显示迷你播放器；底部悬浮胶囊三 Tab（牛牛 / 聊天 / 我的）。
-- **聊天**：纸片/陶土气泡、牛牛纸头像、历史记录、图片/表情展示；底部固定纸片输入区，选图时自动加高，键盘出现时抬高；左下“闪光”按钮打开**聊天表情夹**，可直接“从相片做一张”、浏览最近 60 张、点一张发给牛牛，或“让牛牛发一张”；发送时按 `sticker` 类型走 140 最大边，不再离开聊天去记录页。
+- **聊天**：纸片/陶土气泡、牛牛纸头像、历史记录、图片/表情展示；底部固定纸片输入区，选图时自动加高，键盘出现时抬高；左下“闪光”按钮打开**聊天表情夹**，可直接“从相片做一张”、浏览最近 60 张、点一张发给牛牛，或“让牛牛发一张”；牛牛每轮文字回复后还会按当前话题 28% 概率自己配一张已有表情（40 秒冷却），表情以裸贴图显示，不套气泡边框。
 - **记录**：日记 / 表情包两个分段；日记时间轴 + 正文阅读排版；表情包 2–3 列网格；保留写一篇、刷新、生成与提示词；表情大图预览底部新增“发给牛牛”，可直接回聊天发送。
 - **我的**：个人信息与陪伴天数；「它现在」10 枚状态纸贴；「牛牛的成长」四轴纸胶带；快捷入口：小卖部、签到、牛牛日记、图片收藏、成就、音乐；AI 状态、API Key、音乐设置、主题、隐私与数据、模型日志分组展示。
 - **音乐**：独立浅纸底播放器；纸唱片/唱针、播放/暂停、上下首、2px 进度 + 折纸滑块、80px 音量、搜索/队列/本地三枚纸签 Tab、封面行、收藏与下载。
 - **小卖部**：全屏折纸货架，2 列 24 商品、7 类筛选；牛牛币余额、每日投喂上限、投喂结算条、喂养记录；多维糖/热/健标签。
 - **签到**：折纸月历、连续签到、牛牛币奖励；签到后按钮锁定为「今日已签到」。
 - **牛牛日记**：牛牛第一人称日记，本地模板 + 可选 AI 润色；按日期去重，只存本机；首次读取后缓存，写入后失效，默认只渲染 20 条，超出可「加载更早的日记」。
-- **图片收藏**：聊天图片按钮/图库「从相册 +」直接打开 `Pictures` 选图，只存 `user://data/gallery/`；导入时同步生成 320px 缩略图，列表按显示尺寸解码并缓存；默认 48 张，超出可「加载更多」；可预览、让牛牛看、做成表情、删除。做成表情时先在 512px 内做一次本地背景移除（四角同色检测 + 边界泛洪），失败自动回退整图，再居中放进纸白 512 方图。
+- **图片收藏**：聊天图片按钮/图库「从相册 +」直接打开 `Pictures` 选图，只存 `user://data/gallery/`；导入时同步生成 320px 缩略图，列表按显示尺寸解码并缓存；默认 48 张，超出可「加载更多」；可预览、让牛牛看、做成表情、删除。做成表情时先在 512px 内做一次本地背景移除（四角同色检测 + 边界泛洪），失败自动回退整图；输出透明底贴图，不再套 512 白纸方框。
 
 ---
 
@@ -208,6 +208,20 @@ PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建
 ---
 
 ## 9. 变更记录
+
+### 2026-12-07 v4.1.5 表情随聊（牛牛自己配图 / 裸贴无边框）
+
+- **聊天里自动配表情**：牛牛每轮文字回复后，按 `sticker_chat_chance = 0.28` 掷一次；命中后延迟 0.45～0.9 秒，在回复下面追加一张**已有表情**（不调用生图、不额外生成图片），40 秒冷却，避免每句都刷。
+- **按情景挑**：从主人这句 + 牛牛回复里抽情绪标签（happy / comfort / sleepy / food / angry / cheer / tease / love / daily），中英文关键词都认（含 happy / excited / tired / food / sleep 等），优先挑标签匹配的表情；没有匹配时随机挑一张，并跳过上一张自动发过的，避免连续重复。
+- **表情标签落盘**：新做的表情在 `xxx.png.tags.json` 里记 `tags`；AI 生成表情按提示词打标签，用户从相片做表情时按当前聊天情绪打标签。旧表情没有标签就按文件名给保守默认（`gallery_` → photo/daily，`niuniu_sticker_` → cute/happy）。
+- **裸贴无边框**：`chat_logic._add_bubble()` 对 `kind="sticker"` 用空 StyleBox，不再套陶土/奶油气泡、圆角、边框和投影；表情图只留贴图本身，时间戳改成中性小字。
+- **透明底表情**：`gallery.make_sticker()` 不再生成 512 白纸方卡和 `#E4D9C4` 纸边，改成透明画布 + 主体裁切；复杂背景回退整图时也只保留原图矩形，不再加纸框。
+- **旧表情迁移**：启动时 `gallery.setup()` 扫描 `data/stickers/`，对旧白纸卡做纸色泛洪去除并裁透明边，原地覆盖同一路径，旧聊天记录继续能显示。
+- **按钮也按情景**：「让牛牛发一张」不再纯随机，优先用当前聊天上下文挑；`sticker_on` 关闭时自动配图完全停用。
+- Android 4.1.5 实测（MuMu Android 12，x86_64）：发送 “I am tired today” 后牛牛文字回复，约 0.6 秒后自动追加一张牛牛吃草照片表情，不带任何气泡边框；logcat 打出 `[表情] 自动附一张... mood=["comfort", "food"]`。最终版复测 “I am happy today”，自动配图命中 `niuniu_sticker_2026-12-07T20-10-55.png`，`mood=["happy", "comfort"]`，无 SCRIPT ERROR / Parse Error。
+- 构建：versionCode 10 / 4.1.5，116,581,417 bytes，SHA256 `0AE048AD65A0FF87FC03664D527A6BD4E82C96706238FA8186BE8380BDFE60FE`；交付副本 `build/牛牛伴生版_性能优化版_v4.1.5.apk`。
+- 代码规模：61 个 GDScript / 22,341 物理行 / 19,535 有效；`scripts/mobile/` 12 文件 / 7,458 行 / 6,524 有效；`mobile_ui.gd` 4,770 行；`gallery.gd` 362 行。
+- 验收截图：`F:\桌宠开发记录\v414_sticker\v415_drawer.png`（透明表情夹 / 聊天裸贴）、`v415_chat1.png`（发完 “I am tired today” 后自动配图）、`v415_chat_context_final.png`（发 “I am happy today” 后按 happy 标签自动配 AI 表情，裸贴无边框）。
 
 ### 2026-12-07 v4.1.4 聊天表情夹（用户供图 → 牛牛做表情 → 聊天里挑一张发）
 

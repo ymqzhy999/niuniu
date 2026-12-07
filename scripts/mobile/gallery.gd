@@ -13,6 +13,7 @@ func setup(_owner) -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(STICKER_DIR))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(THUMB_DIR))
+	_strip_existing_paper_frames()
 
 
 func files() -> Array:
@@ -101,26 +102,120 @@ func make_sticker(path: String, cutout := true) -> String:
 		img = _prepare_sticker_subject(img)
 	if img == null or img.is_empty():
 		return ""
-	# 表情包输出成 512 方形纸片：主体居中，留出纸边，不再直接放大原图。
-	var side := 512
-	var pad := 28
-	var avail := side - pad * 2
-	var scale := minf(float(avail) / float(maxi(1, img.get_width())), float(avail) / float(maxi(1, img.get_height())))
-	var nw := maxi(1, int(round(img.get_width() * scale)))
-	var nh := maxi(1, int(round(img.get_height() * scale)))
-	img.resize(nw, nh, Image.INTERPOLATE_LANCZOS)
-	var canvas := Image.create(side, side, false, Image.FORMAT_RGBA8)
-	canvas.fill(Color("#FFFBF2"))
-	# 极细纸边：让透明抠图主体也像落在纸上，而不是浮在聊天背景里。
-	canvas.fill_rect(Rect2i(0, 0, side, 2), Color("#E4D9C4"))
-	canvas.fill_rect(Rect2i(0, side - 2, side, 2), Color("#E4D9C4"))
-	canvas.fill_rect(Rect2i(0, 0, 2, side), Color("#E4D9C4"))
-	canvas.fill_rect(Rect2i(side - 2, 0, 2, side), Color("#E4D9C4"))
-	canvas.blend_rect(img, Rect2i(0, 0, nw, nh), Vector2i((side - nw) / 2, (side - nh) / 2))
+	if img.get_format() != Image.FORMAT_RGBA8:
+		img.convert(Image.FORMAT_RGBA8)
+	# 表情直接以透明底落在聊天里：不再套白纸方框/纸边，发出去就是一张裸贴图。
+	# 复杂背景回退整图时也只保留原图矩形，不再额外加纸卡。
+	var max_side := 512
+	var w := img.get_width()
+	var h := img.get_height()
+	if maxi(w, h) > max_side:
+		var k := float(max_side) / float(maxi(w, h))
+		img.resize(maxi(1, int(round(w * k))), maxi(1, int(round(h * k))), Image.INTERPOLATE_LANCZOS)
+		w = img.get_width()
+		h = img.get_height()
+	var pad := 8
+	var canvas := Image.create(w + pad * 2, h + pad * 2, false, Image.FORMAT_RGBA8)
+	canvas.fill(Color(0, 0, 0, 0))
+	canvas.blit_rect(img, Rect2i(0, 0, w, h), Vector2i(pad, pad))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(STICKER_DIR))
 	var out := ProjectSettings.globalize_path(STICKER_DIR).path_join("gallery_" + str(Time.get_unix_time_from_system()).replace(".", "") + ".png")
 	canvas.save_png(out)
 	return out
+
+
+func _strip_existing_paper_frames() -> void:
+	# v4.1.4 及以前用户做的表情是 512 白纸方卡。v4.1.5 起统一去掉纸边，
+	# 但保留原图主体；下次打开会自动迁移，避免聊天里继续顶着白框。
+	var dir := ProjectSettings.globalize_path(STICKER_DIR)
+	var d := DirAccess.open(dir)
+	if d == null:
+		return
+	d.list_dir_begin()
+	var f := d.get_next()
+	while f != "":
+		if not d.current_is_dir() and f.to_lower().ends_with(".png"):
+			strip_paper_frame(dir.path_join(f))
+		f = d.get_next()
+	d.list_dir_end()
+
+
+func strip_paper_frame(path: String) -> bool:
+	if path == "" or not FileAccess.file_exists(path):
+		return false
+	var img := Image.load_from_file(path)
+	if img == null or img.is_empty():
+		return false
+	if img.get_format() != Image.FORMAT_RGBA8:
+		img.convert(Image.FORMAT_RGBA8)
+	var w := img.get_width()
+	var h := img.get_height()
+	if w < 8 or h < 8:
+		return false
+	var corner := img.get_pixel(0, 0)
+	if corner.a < 0.8 or not _is_paper_pixel(corner):
+		return false
+	var removed := _flood_paper_frame(img)
+	if removed < 0.02:
+		return false
+	var used := _used_rect(img)
+	if used.size.x < 2 or used.size.y < 2:
+		return false
+	var out := _crop_with_pad(img, used)
+	if out == null or out.is_empty():
+		return false
+	# 保留同样文件名，旧聊天记录里的路径继续有效。
+	return out.save_png(path) == OK
+
+
+func _is_paper_pixel(c: Color) -> bool:
+	if c.a < 0.8:
+		return false
+	var paper := Color("#FFFBF2")
+	var edge := Color("#E4D9C4")
+	var dp := maxf(absf(c.r - paper.r), maxf(absf(c.g - paper.g), absf(c.b - paper.b)))
+	var de := maxf(absf(c.r - edge.r), maxf(absf(c.g - edge.g), absf(c.b - edge.b)))
+	return dp <= 0.055 or de <= 0.04
+
+
+func _flood_paper_frame(img: Image) -> float:
+	var w := img.get_width()
+	var h := img.get_height()
+	var seen := PackedByteArray()
+	seen.resize(w * h)
+	var stack := PackedInt32Array()
+	for x in range(w):
+		for y in [0, h - 1]:
+			var idx: int = y * w + x
+			if seen[idx] == 0 and _is_paper_pixel(img.get_pixel(x, y)):
+				seen[idx] = 1
+				stack.append(idx)
+	for y in range(h):
+		for x in [0, w - 1]:
+			var idx: int = y * w + x
+			if seen[idx] == 0 and _is_paper_pixel(img.get_pixel(x, y)):
+				seen[idx] = 1
+				stack.append(idx)
+	var removed := 0
+	while stack.size() > 0:
+		var idx := stack[stack.size() - 1]
+		stack.remove_at(stack.size() - 1)
+		var x := idx % w
+		var y := int(idx / float(w))
+		var c := img.get_pixel(x, y)
+		c.a = 0.0
+		img.set_pixel(x, y, c)
+		removed += 1
+		for nb in [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]:
+			var nx: int = nb[0]
+			var ny: int = nb[1]
+			if nx < 0 or ny < 0 or nx >= w or ny >= h:
+				continue
+			var ni := ny * w + nx
+			if seen[ni] == 0 and _is_paper_pixel(img.get_pixel(nx, ny)):
+				seen[ni] = 1
+				stack.append(ni)
+	return float(removed) / float(w * h)
 
 
 func _prepare_sticker_subject(src: Image) -> Image:

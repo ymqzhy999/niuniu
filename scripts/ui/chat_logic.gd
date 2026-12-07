@@ -231,14 +231,20 @@ static func _add_bubble(host, role: String, text: String, ts := 0.0, image_path 
 	var has_pic = img != null
 	if text.strip_edges() == "" and not has_pic:
 		return
+	var is_sticker := has_pic and kind == "sticker"
 	var row = HBoxContainer.new()
 	row.add_theme_constant_override("separation", 7 if host.mobile_mode else 12)
 	var av = host._bubble_avatar(is_user)
 	var p = PanelContainer.new()
-	p.add_theme_stylebox_override("panel", host._bubble_style(is_user))
+	if is_sticker:
+		# 表情包不套聊天气泡：去掉底色、边框、圆角和投影，只留贴图本身。
+		p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		p.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	else:
+		p.add_theme_stylebox_override("panel", host._bubble_style(is_user))
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var body = VBoxContainer.new()
-	body.add_theme_constant_override("separation", 4)
+	body.add_theme_constant_override("separation", 2 if is_sticker else 4)
 	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(body)
 	var pic_w = 0.0
@@ -274,9 +280,13 @@ static func _add_bubble(host, role: String, text: String, ts := 0.0, image_path 
 		lab.text = text
 		lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var fs := 17 if host.mobile_mode else 24
+		if is_sticker:
+			fs = 12 if host.mobile_mode else 16
 		lab.add_theme_font_override("font", fnt)
 		lab.add_theme_font_size_override("font_size", fs)
-		if host.mobile_mode:
+		if is_sticker:
+			lab.add_theme_color_override("font_color", Color("#6F6252"))
+		elif host.mobile_mode:
 			lab.add_theme_color_override("font_color", Color("#FFF7E9") if is_user else Color("#3A332A"))
 		else:
 			lab.add_theme_color_override("font_color", sk["text"])
@@ -300,7 +310,9 @@ static func _add_bubble(host, role: String, text: String, ts := 0.0, image_path 
 		tlab.add_theme_font_override("font", fnt)
 		tlab.add_theme_font_size_override("font_size", 10 if host.mobile_mode else 11)
 		var tcol: Color
-		if host.mobile_mode:
+		if is_sticker:
+			tcol = Color("#8A7F6E")
+		elif host.mobile_mode:
 			tcol = Color(1, 1, 1, 0.72) if is_user else Color("#8A7F6E")
 		else:
 			tcol = sk2["sub"]
@@ -343,6 +355,10 @@ static func _recolor_bubbles(host)-> void:
 			var p = c as PanelContainer
 			var role = str(p.get_meta("role"))
 			var is_user = role == "user"
+			if str(p.get_meta("kind", "")) == "sticker":
+				# 表情气泡是裸贴图，换肤不能把它又刷回纸片底色。
+				p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+				continue
 			p.add_theme_stylebox_override("panel", host._bubble_style(is_user))
 			var lab = p.get_meta("label")
 			if lab is Label:
@@ -1174,13 +1190,153 @@ static func _tick_stickers(host, delta: float)-> void:
 		host._request_sticker(true)
 
 
+static func _sticker_has_any(t: String, keys: Array) -> bool:
+	for k in keys:
+		if t.contains(str(k)):
+			return true
+	return false
+
+
+static func _sticker_tags_from_text(text: String) -> Array:
+	var t := text.to_lower()
+	var tags: Array = []
+	if _sticker_has_any(t, ["开心", "高兴", "快乐", "哈哈", "笑", "好耶", "棒", "顺利", "可爱", "喜欢", "心动", "甜", "兴奋", "激动", "来劲", "happy", "fun", "excited", "glad", "joy", "cheerful", "great", "awesome"]):
+		tags.append("happy")
+	if _sticker_has_any(t, ["累", "难过", "伤心", "委屈", "哭", "压力", "焦虑", "烦", "失落", "不开心", "安慰", "陪", "抱", "低落", "疲惫", "心累", "难受", "郁闷", "孤独", "sad", "tired", "down", "upset", "stress", "emo"]):
+		tags.append("comfort")
+	if _sticker_has_any(t, ["困", "睡", "晚安", "熬夜", "梦", "哈欠", "休息", "困倦", "眯", "sleep", "night", "bed", "dream"]):
+		tags.append("sleepy")
+	if _sticker_has_any(t, ["吃", "饿", "好吃", "饭", "零食", "奶茶", "草", "馋", "甜品", "夜宵", "火锅", "烧烤", "面", "肉", "food", "hungry", "eat", "milk"]):
+		tags.append("food")
+	if _sticker_has_any(t, ["生气", "气死", "讨厌", "凶", "吵架", "哼", "烦死", "愤怒", "火大", "抓狂", "恼", "不爽", "angry", "mad", "frustrated", "annoyed"]):
+		tags.append("angry")
+	if _sticker_has_any(t, ["加油", "考试", "工作", "上班", "学习", "面试", "努力", "坚持", "冲刺", "项目", "代码", "加班", "赶稿", "deadline", "cheer", "work", "debug"]):
+		tags.append("cheer")
+	if _sticker_has_any(t, ["偷看", "探头", "害羞", "调皮", "逗", "悄悄", "看看", "逗我", "逗你", "peek", "shy", "wink"]):
+		tags.append("tease")
+	if _sticker_has_any(t, ["比心", "爱心", "亲亲", "抱抱", "想你", "爱你", "么么", "贴贴", "抱紧", "love", "heart", "miss", "kiss"]):
+		tags.append("love")
+	if tags.is_empty():
+		tags.append("daily")
+	return tags
+
+
+static func _sticker_tags_path(path: String) -> String:
+	return path + ".tags.json"
+
+
+static func _sticker_read_tags(path: String) -> Array:
+	var tp := _sticker_tags_path(path)
+	if FileAccess.file_exists(tp):
+		var d = JSON.parse_string(FileAccess.get_file_as_string(tp))
+		if typeof(d) == TYPE_DICTIONARY and d.get("tags") is Array and not (d["tags"] as Array).is_empty():
+			var out: Array = []
+			for tag in d["tags"]:
+				var s := str(tag).strip_edges().to_lower()
+				if s != "":
+					out.append(s)
+			if not out.is_empty():
+				return out
+	# 旧表情没有标签：按来源给一个保守默认，至少不会每次都被当成同一种。
+	var base := path.get_file().to_lower()
+	if base.begins_with("gallery_"):
+		return ["photo", "daily"]
+	if base.begins_with("niuniu_sticker_"):
+		return ["cute", "happy"]
+	return ["daily"]
+
+
+static func _sticker_write_tags(path: String, tags: Array) -> void:
+	if path == "" or not FileAccess.file_exists(path):
+		return
+	var clean: Array = []
+	for tag in tags:
+		var s := str(tag).strip_edges().to_lower()
+		if s != "" and not clean.has(s):
+			clean.append(s)
+	var f := FileAccess.open(_sticker_tags_path(path), FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify({"tags": clean, "ts": Time.get_unix_time_from_system()}))
+	f.close()
+
+
+static func _sticker_files(host) -> Array:
+	var out: Array = []
+	var dir := ProjectSettings.globalize_path(host.STICKER_DIR)
+	var d := DirAccess.open(dir)
+	if d == null:
+		return out
+	d.list_dir_begin()
+	var f := d.get_next()
+	while f != "":
+		if not d.current_is_dir() and f.to_lower().ends_with(".png"):
+			out.append(dir.path_join(f))
+		f = d.get_next()
+	d.list_dir_end()
+	out.sort_custom(func(a, b): return FileAccess.get_modified_time(str(a)) > FileAccess.get_modified_time(str(b)))
+	return out
+
+
+static func _pick_sticker_for_context(host, text: String) -> String:
+	var files := _sticker_files(host)
+	if files.is_empty():
+		return ""
+	var moods := _sticker_tags_from_text(text)
+	var scored: Array = []
+	for p in files:
+		var tags := _sticker_read_tags(str(p))
+		var score := 0
+		for m in moods:
+			if tags.has(str(m)):
+				score += 3
+		if tags.has("cute"):
+			score += 1
+		if tags.has("photo"):
+			score += 1
+		if tags.has("daily"):
+			score += 1
+		if score > 0:
+			scored.append({"path": str(p), "score": score})
+	var pool: Array = scored if not scored.is_empty() else files.map(func(p): return {"path": str(p), "score": 1})
+	# 刚发过的那张先让一让，避免连续两次同一颗贴图。
+	if pool.size() > 1 and str(host.last_auto_sticker_path) != "":
+		pool = pool.filter(func(x): return str(x["path"]) != str(host.last_auto_sticker_path))
+	if pool.is_empty():
+		return str(files[randi() % files.size()])
+	var total := 0
+	for x in pool:
+		total += int(x["score"])
+	var roll := randi() % maxi(1, total)
+	for x in pool:
+		roll -= int(x["score"])
+		if roll < 0:
+			return str(x["path"])
+	return str(pool[randi() % pool.size()]["path"])
+
+
 static func _maybe_chat_sticker(host)-> void:
-	if not host.sticker_on or host.gen_busy or host.chat_busy:
+	if not host.sticker_on or host.gen_busy or host.chat_busy or not host.chat_open:
 		return
-	if host.agnes_key.strip_edges() == "":
+	if host.t - float(host.last_auto_sticker_at) < 40.0:
 		return
-	if randf() < host.sticker_chat_chance:
-		host._request_sticker(true)
+	if randf() >= host.sticker_chat_chance:
+		return
+	var ctx := str(host.last_user_say)
+	if str(host.last_niuniu_say) != "":
+		ctx += " " + str(host.last_niuniu_say)
+	var p := _pick_sticker_for_context(host, ctx)
+	if p == "":
+		return
+	var say_pending := str(host.last_user_say)
+	host.last_auto_sticker_at = host.t
+	host.last_auto_sticker_path = p
+	print("[表情] 自动附一张：", p.get_file(), " mood=", _sticker_tags_from_text(ctx))
+	await host.get_tree().create_timer(randf_range(0.45, 0.9)).timeout
+	# 等这一下期间主人又发了新消息，就别把旧表情插到新话题里。
+	if not host.chat_open or host.chat_busy or not host.sticker_on or str(host.last_user_say) != say_pending:
+		return
+	host._append_chat("牛牛", "", Color(0.86, 0.94, 0.9), p, p, "sticker")
 
 
 static func _sticker_interval_text(host)-> String:

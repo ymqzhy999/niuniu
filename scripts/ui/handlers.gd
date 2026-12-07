@@ -298,6 +298,7 @@ static func _on_chat_done(host, result: int, code: int, _headers: PackedStringAr
 					t2 += str(part.get("text", ""))
 			last_d["content"] = t2 + "（图）"
 	host.msgs.append({"role": "assistant", "content": reply})
+	host.last_niuniu_say = reply
 	host._append_chat("牛牛", reply, Color(0.86, 0.94, 0.9))
 	# 它刚提过的歌名记下来，接着主人说"唱两句/来这首"就点这首
 	var said_song = host._extract_song(reply)

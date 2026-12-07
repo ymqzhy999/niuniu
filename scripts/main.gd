@@ -380,7 +380,10 @@ var social_interval_min := 60   # 主动搭话/偷看的间隔，单位分钟
 var sticker_on := true          # 牛牛会不会自己发表情包
 var sticker_interval_min := 60  # 自动发表情包间隔（分钟）
 var sticker_cd := 0.0           # 下一次自动表情包倒计时
-var sticker_chat_chance := 0.12 # 聊完一句后顺手补一张表情包的概率
+var sticker_chat_chance := 0.28 # 聊完一句后顺手配一张已有表情的概率
+var last_auto_sticker_at := -9999.0
+var last_auto_sticker_path := ""
+var last_niuniu_say := ""
 var vol_slider: HSlider
 var bright_slider: HSlider
 var chatter_on := true
@@ -1016,6 +1019,9 @@ func _pick_sticker_prompt() -> String: return NiuChatLogic._pick_sticker_prompt(
 func _manual_sticker()-> void: NiuChatLogic._manual_sticker(self)
 func _tick_stickers(delta: float)-> void: NiuChatLogic._tick_stickers(self, delta)
 func _maybe_chat_sticker()-> void: NiuChatLogic._maybe_chat_sticker(self)
+func _sticker_write_tags(path: String, tags: Array)-> void: NiuChatLogic._sticker_write_tags(path, tags)
+func _sticker_tags_from_text(text: String)-> Array: return NiuChatLogic._sticker_tags_from_text(text)
+func _pick_context_sticker(text := "")-> String: return NiuChatLogic._pick_sticker_for_context(self, text)
 func _sticker_interval_text()-> String: return NiuChatLogic._sticker_interval_text(self)
 func _toggle_sticker_auto()-> void: NiuChatLogic._toggle_sticker_auto(self)
 func _cycle_sticker_interval()-> void: NiuChatLogic._cycle_sticker_interval(self)

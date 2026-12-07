@@ -1167,7 +1167,7 @@ func _build_chat_sticker_drawer() -> void:
 	chat_sticker_grid.add_theme_constant_override("h_separation", 7)
 	chat_sticker_grid.add_theme_constant_override("v_separation", 7)
 	sc.add_child(chat_sticker_grid)
-	v.add_child(_label("从相片做好的表情会自动存进这里；点「让牛牛发一张」则由牛牛挑一张发给你。", 9, SOFT, false, true))
+	v.add_child(_label("点一张直接发给牛牛；聊天时它也会看话题，时不时自己配一张。", 9, SOFT, false, true))
 
 
 func _settle_sticker_files() -> Array:
@@ -1216,7 +1216,7 @@ func _refresh_chat_stickers() -> void:
 		b.pressed.connect(func(): _send_sticker_to_chat(p))
 		chat_sticker_grid.add_child(b)
 	if files.is_empty():
-		var empty := _label("表情夹还是空的。\n点「从相片做一张」，牛牛会把图裁成纸片表情。", 11, MUTED, false, true)
+		var empty := _label("表情夹还是空的。\n点「从相片做一张」，牛牛会把图裁成表情。", 11, MUTED, false, true)
 		empty.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		chat_sticker_grid.add_child(empty)
 		chat_sticker_status.text = "还没有表情 · 从相片做一张"
@@ -1259,6 +1259,11 @@ func _make_chat_sticker_from_image(src: String) -> void:
 		chat_sticker_status.text = "这张图没读出来，再换一张试试"
 		show_toast("做成表情失败")
 		return
+	if host.has_method("_sticker_write_tags"):
+		var ctx := str(host.last_user_say)
+		if str(host.last_niuniu_say) != "":
+			ctx += " " + str(host.last_niuniu_say)
+		host._sticker_write_tags(p, host._sticker_tags_from_text(ctx))
 	if affection:
 		affection.register_sticker()
 		affection.check_achievements()
@@ -1267,7 +1272,7 @@ func _make_chat_sticker_from_image(src: String) -> void:
 	show_toast("表情做好了，在表情夹里点它就能发")
 	# 让用户立刻看到新表情：重新打开抽屉并把最新一张放在第一格。
 	chat_sticker_panel.visible = true
-	chat_sticker_status.text = "新表情已落纸 · 点第一张发给牛牛"
+	chat_sticker_status.text = "新表情已收好 · 点第一张发给牛牛"
 
 
 func _send_sticker_to_chat(path: String) -> void:
@@ -1299,7 +1304,14 @@ func _niuniu_send_random_sticker() -> void:
 	if files.is_empty():
 		chat_sticker_status.text = "表情夹是空的，先做一张再让牛牛发"
 		return
-	var p := str(files[randi() % files.size()])
+	var p := ""
+	var ctx := str(host.last_user_say)
+	if str(host.last_niuniu_say) != "":
+		ctx += " " + str(host.last_niuniu_say)
+	if host.has_method("_pick_context_sticker"):
+		p = str(host._pick_context_sticker(ctx))
+	if p == "":
+		p = str(files[randi() % files.size()])
 	host._append_chat("牛牛", "", Color(0.86, 0.94, 0.9), p, p, "sticker")
 	_close_chat_sticker_drawer()
 	show_toast("牛牛发了一张表情给你")
@@ -2788,7 +2800,7 @@ func _refresh_stickers() -> void:
 		b.pressed.connect(func(): _show_image_preview(p))
 		sticker_grid.add_child(b)
 	if sticker_status:
-		sticker_status.text = "已收藏 %d 张表情 · 生成后会自动落纸" % files.size()
+		sticker_status.text = "已收藏 %d 张表情 · 生成后会自动进表情夹" % files.size()
 
 
 func _roll_sticker_prompt() -> void:
