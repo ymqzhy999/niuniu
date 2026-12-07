@@ -35,6 +35,8 @@ var notify_on := true
 var poke_freq := "normal"
 var last_diary_date := ""
 var _save_cd := 0.0
+## 每日快照只存关系/心情/饱腹和成长底盘，成长报告用它画 7 天曲线。
+var daily_history: Array = []
 
 
 func _ready() -> void:
@@ -84,6 +86,7 @@ func load_state() -> void:
 		notify_on = bool(d.get("notify_on", true))
 		poke_freq = str(d.get("poke_freq", "normal"))
 		last_diary_date = str(d.get("last_diary_date", ""))
+		daily_history = d.get("daily_history", []) if d.get("daily_history", []) is Array else []
 		var ax = d.get("axes", {})
 		if ax is Dictionary:
 			for k in AXIS_KEYS:
@@ -122,6 +125,7 @@ func _apply_offline_decay() -> void:
 
 
 func save() -> void:
+	record_daily_history()
 	last_saved = Time.get_unix_time_from_system()
 	var d := {
 		"affection": affection, "satiety": satiety, "mood": mood, "coins": coins,
@@ -130,7 +134,7 @@ func save() -> void:
 		"checkin_month": checkin_month, "checkin_days": checkin_days,
 		"axes": axes, "next_poke_at": next_poke_at, "poke_count_today": poke_count_today,
 		"poke_day": poke_day, "notify_on": notify_on, "poke_freq": poke_freq,
-		"last_diary_date": last_diary_date,
+		"last_diary_date": last_diary_date, "daily_history": daily_history,
 	}
 	_write_json(SAVE_PATH, d)
 	# 双份落盘：一份主档，一份备份；都在 App 私有 files 里，清理缓存/垃圾不会动。
@@ -147,6 +151,24 @@ func sync_host() -> void:
 	# 旧逻辑只认识 0~100 的 affinity；保持它同步，避免旧组件显示空白。
 	h.set("affinity", int(round(float(affection) / 10.0)))
 	tier_index = Tiers.tier_index(affection)
+
+
+func record_daily_history() -> void:
+	var now := Time.get_datetime_dict_from_system()
+	var day := "%04d-%02d-%02d" % [int(now["year"]), int(now["month"]), int(now["day"])]
+	var parent := get_parent()
+	var g = parent.get_node_or_null("Growth") if parent else null
+	var rec := {
+		"date": day, "affection": int(affection), "mood": int(mood), "satiety": int(satiety),
+		"health": int(g.health) if g else 0, "stress": int(g.stress) if g else 0,
+		"trust": int(g.trust) if g else 0, "security": int(g.security) if g else 0,
+	}
+	if not daily_history.is_empty() and str(daily_history[daily_history.size() - 1].get("date", "")) == day:
+		daily_history[daily_history.size() - 1] = rec
+	else:
+		daily_history.append(rec)
+	while daily_history.size() > 30:
+		daily_history.pop_front()
 
 
 func chat_prompt() -> String:

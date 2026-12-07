@@ -21,7 +21,7 @@ const DL_DIR := "F:/桌宠音乐"
 
 ## 标题带这些词的不是原版：DJ 版、伴奏、加速慢速这些默认直接藏起来，别挤掉原唱
 const JUNK_WORDS := ["dj", "伴奏", "纯音乐", "remix", "鬼畜", "串烧", "慢速", "加速版", "0.8x", "0.9x", "1.1x", "1.2x", "升调", "降调", "铃声", "一小时", "30分钟"]
-const COVER_WORDS := ["翻唱", "cover", "翻自", "现场", "live", "演唱会", "合唱", "童声", "钢琴版", "吉他版", "八音盒", "口琴", "古筝", "纯享"]
+const COVER_WORDS := ["翻唱", "cover", "翻自", "现场", "live", "演唱会", "合唱", "童声", "钢琴版", "吉他版", "八音盒", "口琴", "古筝", "纯享", "曲谱", "鼓谱", "教学", "演奏", "翻弹", "指弹", "架子鼓", "笛子", "舞蹈", "翻拍"]
 
 ## 0 = 原版，1 = 翻唱/现场这种，2 = 明显不是原版（DJ/伴奏/加速…）
 func version_rank(title: String) -> int:
@@ -274,7 +274,7 @@ func _dur_to_sec(t: String) -> float:
 
 func search_bili(kw: String, page := 1) -> Array:
 	await _bili_boot()
-	var url := "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=%s&page=%d" % [kw.uri_encode(), page]
+	var url := "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=%s&page=%d&page_size=30&tids=3&order=totalrank&platform=pc&duration=1" % [kw.uri_encode(), page]
 	var r: Array = await _fetch_ex(url, _bili_headers())
 	var j = JSON.parse_string(str(r[2]))
 	var out: Array = []
@@ -283,6 +283,7 @@ func search_bili(kw: String, page := 1) -> Array:
 	var data = j.get("data")
 	if not (data is Dictionary) or not (data.get("result") is Array):
 		return out
+	var idx := 0
 	for it in data["result"]:
 		if not (it is Dictionary):
 			continue
@@ -292,7 +293,18 @@ func search_bili(kw: String, page := 1) -> Array:
 		var d := _dur_to_sec(str(it.get("duration", "0:00")))
 		if d < 30.0 or d > 900.0:
 			continue   # 太短的片段和超长合集都不要
-		out.append({"rid": str(it.get("bvid", "")), "name": t, "artist": str(it.get("author", "")), "dur": d, "src": "bili", "ver": version_rank(t)})
+		# 搜索总榜会混进游戏/娱乐区剪辑：标题像歌、点开是解说。这里只做黑名单，
+		# 不做“必须带 MV/4K”的正向白名单——官方 MV 标题往往就叫“晴天”。
+		var low := t.to_lower()
+		var junk := ""
+		for kwd in ["解说", "反应", "reaction", "搞笑", "整活", "鬼畜", "采访", "直播回放", "录播", "攻略", "名场面", "切片", "吐槽", "合集"]:
+			if low.contains(kwd):
+				junk = kwd
+				break
+		if junk != "":
+			continue
+		out.append({"rid": str(it.get("bvid", "")), "name": t, "artist": str(it.get("author", "")), "dur": d, "src": "bili", "ver": version_rank(t), "order": idx})
+		idx += 1
 	return out
 
 

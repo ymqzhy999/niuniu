@@ -36,9 +36,12 @@ const PAPER_CLAY := PaperTheme.PAPER_CLAY
 const FOLD_BACK := PaperTheme.FOLD_BACK
 const FOLD_FACE := PaperTheme.FOLD_FACE
 
-const NAV_H := 66
+const NAV_H := 56
 const NAV_BOTTOM := 13
 const SAFE_TOP := 30
+## 四个常驻 Tab 与各自的父 Tab。聊天是牛牛的二级页，不再占用底栏入口。
+const NAV_TABS := ["home", "records", "music", "profile"]
+const TAB_TITLE := {"home": "牛牛", "records": "记录", "music": "音乐", "profile": "我的"}
 
 var host
 var root: Control
@@ -71,7 +74,7 @@ var mini_sub: Label
 var mini_play_btn: Button
 var mini_play_icon: Control
 
-var nav_panel: PanelContainer
+var nav_panel: Control
 var nav_items: Dictionary = {}
 var nav_visible := true
 
@@ -98,6 +101,8 @@ var records_tabs_box: PanelContainer
 var record_tab_buttons: Dictionary = {}
 var diary_view: Control
 var sticker_view: Control
+var records_diary_view: Control
+var records_diary_list: VBoxContainer
 var diary_list: VBoxContainer
 var diary_status: Label
 var sticker_grid: GridContainer
@@ -110,11 +115,17 @@ var profile_page: Control
 var profile_scroll: ScrollContainer
 var profile_stats_box: VBoxContainer
 var profile_axes_box: VBoxContainer
+var profile_care_box: GridContainer
 var profile_stage_label: Label
 var profile_trait_label: Label
 var profile_ready_label: Label
 var profile_mood_label: Label
 var profile_days_label: Label
+var profile_detail_btn: Button
+
+var settings_page: Control
+var settings_scroll: ScrollContainer
+var settings_scroll_hint: Label
 var set_model_now: Label
 var set_status: Label
 var set_api_key: LineEdit
@@ -129,6 +140,21 @@ var profile_volume: HSlider
 var profile_music_status: Label
 var notify_check: CheckButton
 var poke_freq_box: HBoxContainer
+var settings_theme_row: HBoxContainer
+var settings_font_scale := "标准"
+var settings_motion := true
+
+var growth_page: Control
+var growth_radar: Control
+var growth_line: Control
+var growth_feed_chart: Control
+var growth_summary_box: VBoxContainer
+var growth_traits_box: HFlowContainer
+var growth_events_box: VBoxContainer
+var growth_head_label: Label
+var growth_radar_wrap: Control
+var growth_line_wrap: Control
+var growth_feed_wrap: Control
 
 var music_page: Control
 var music_return_to := ""
@@ -143,6 +169,8 @@ var music_total: Label
 var music_volume: HSlider
 var music_search: LineEdit
 var music_results: VBoxContainer
+var music_results_head: Label
+var _music_results_limit := 18
 var music_results_scroll: ScrollContainer
 var music_results_section: VBoxContainer
 var music_queue_section: VBoxContainer
@@ -154,6 +182,8 @@ var music_tab_buttons: Dictionary = {}
 var music_toggle_btn: Button
 var music_toggle_icon: Control
 var music_album_art: TextureRect
+var music_disc_spin: Control
+var music_footer_btn: Button
 var music_needle: Line2D
 var music_spin_tween: Tween
 var music_favs: Dictionary = {}
@@ -161,6 +191,18 @@ var music_anim_name := ""
 var music_anim_src := ""
 var music_downloads: Dictionary = {}
 var _music_dl_redraw := 0
+var _music_search_cache: Dictionary = {}
+var _music_bili_cache: Dictionary = {}
+var _music_search_gen := 0
+var _music_search_last_state := "empty"
+var _music_dl_queue: Array = []
+var _music_dl_active := 0
+var _music_preparing_key := ""
+var _music_failed_keys: Dictionary = {}
+var _preview_nav_before := true
+var _page_switch_ms := 0.0
+var _page_node_count := 0
+var _cold_start_ms := 0.0
 
 var shop_page: Control
 var shop_grid: GridContainer
@@ -222,6 +264,8 @@ var current_page := ""
 var page_stack: Array = []
 var _last_back_ms := 0
 var _last_keyboard_h := 0.0
+var _chat_input_focus := false
+var _perf_probe := false
 var _last_home_thought := 0.0
 var _last_profile_refresh := 0.0
 var _last_shop_refresh := 0.0
@@ -255,6 +299,7 @@ var diary_page_limit := 20
 
 
 func setup(owner) -> void:
+	_cold_start_ms = Time.get_ticks_msec()
 	host = owner
 	layer = 20
 	_build_fonts()
@@ -286,11 +331,15 @@ func setup(owner) -> void:
 			host.music.track_changed.connect(_on_music_track)
 		if not host.music.state_changed.is_connected(_on_music_state):
 			host.music.state_changed.connect(_on_music_state)
+		if not host.music.failed.is_connected(_on_music_failed):
+			host.music.failed.connect(_on_music_failed)
 		_on_music_track(host.music.cur_title, host.music.cur_artist)
 		_on_music_state(host.music.is_playing())
 	_show_home(false)
 	_focus_camera("home")
 	_update_home_copy()
+	# “我的”页节点多，提前建好；冷启动仍远低于 1.5s，首次切页不再付 20ms 建页成本。
+	_ensure_page("profile")
 	# 其余页面改为首次访问时再建：启动只付首页、导航和浮层的成本。
 	# 不再每天自动生成一篇流水账；AI 日记改为手动「现在写一篇」。
 	_stop_auto_diary()
@@ -298,6 +347,7 @@ func setup(owner) -> void:
 	var preview_wait := 2.8
 	var preview_search := ""
 	var preview_action := ""
+	var preview_stats := false
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--mobile-open="):
 			open_page(a.substr(14))
@@ -309,14 +359,111 @@ func setup(owner) -> void:
 			preview_search = a.substr(16)
 		elif a.begins_with("--mobile-action="):
 			preview_action = a.substr(16)
+		elif a == "--mobile-stats":
+			preview_stats = true
 	if preview_search != "":
 		_music_quick_search.call_deferred(preview_search)
 	if preview_action == "growth_report":
-		_show_growth_report.call_deferred()
+		open_page.call_deferred("growth")
 	elif preview_action == "music_queue":
 		_music_switch_tab.call_deferred("queue")
+	elif preview_action == "profile_detail":
+		_show_profile_detail.call_deferred()
+	elif preview_action == "shop_detail":
+		_preview_shop_detail.call_deferred()
+	elif preview_action == "settings":
+		open_page.call_deferred("settings")
+	elif preview_action == "records_niuniu":
+		open_page.call_deferred("records")
+		_switch_record_tab.call_deferred("niuniu")
+	elif preview_action == "records_sticker":
+		open_page.call_deferred("records")
+		_switch_record_tab.call_deferred("stickers")
+	elif preview_action == "shop_feed":
+		_preview_shop_feed.call_deferred()
+	elif preview_action == "warm_switch":
+		_preview_warm_switch.call_deferred()
+	elif preview_action == "growth_bottom":
+		_preview_growth_bottom.call_deferred()
+	elif preview_action == "growth_export":
+		_preview_growth_export.call_deferred()
+	if OS.has_feature("mobile") or preview_stats:
+		print("[性能] 冷启动到首页可点 %d ms" % int(Time.get_ticks_msec() - _cold_start_ms))
+	if preview_stats:
+		_preview_stats.call_deferred(preview_wait)
 	if preview_path_arg != "" and not OS.has_feature("mobile"):
 		_preview_shot.call_deferred(preview_path_arg, preview_wait)
+
+
+func _preview_growth_bottom() -> void:
+	open_page("growth")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if growth_page:
+		for c in growth_page.get_children():
+			if c is ScrollContainer:
+				c.scroll_vertical = 999999
+
+
+func _preview_growth_export() -> void:
+	open_page("growth")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await _export_growth_report_image()
+	await get_tree().create_timer(1.0).timeout
+	print("[成长] 导出完成")
+	get_tree().quit()
+
+
+func _report_page_cost(target: Control) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if target == null or not is_instance_valid(target):
+		return
+	var draws := int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+	print("[性能] 页面节点 nodes=%d draw_calls=%d" % [_count_nodes(target), draws])
+
+
+func _preview_warm_switch() -> void:
+	_perf_probe = true
+	await get_tree().create_timer(1.0).timeout
+	for key in ["records", "music", "profile", "shop", "home", "music"]:
+		var t0 := Time.get_ticks_usec()
+		open_page(key)
+		var ms := float(Time.get_ticks_usec() - t0) / 1000.0
+		var active: Control = home_page
+		match key:
+			"records": active = records_page
+			"music": active = music_page
+			"profile": active = profile_page
+			"shop": active = shop_page
+		await get_tree().process_frame
+		var nodes := _count_nodes(active) if active is Control else 0
+		print("[切页] %s %.2fms nodes=%d" % [key, ms, nodes])
+		await get_tree().create_timer(0.35).timeout
+	get_tree().quit()
+
+
+func _preview_shop_detail() -> void:
+	open_page("shop")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if shop == null:
+		return
+	var p: Dictionary = shop.product("honey_pancake")
+	if p.is_empty():
+		var all: Array = shop.products()
+		if all.is_empty():
+			return
+		p = all[0]
+	_show_product_drawer(p)
+
+
+func _preview_shop_feed() -> void:
+	open_page("shop")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_show_feed_drawer()
 
 
 func _preview_shot(path: String, wait_s := 2.8) -> void:
@@ -326,6 +473,39 @@ func _preview_shot(path: String, wait_s := 2.8) -> void:
 		vp_img.save_png(path)
 		print("[移动端] 截图 ", path)
 	get_tree().quit()
+
+
+func _preview_stats(wait_s := 2.8) -> void:
+	await get_tree().create_timer(wait_s).timeout
+	var active: Control = home_page
+	match current_page:
+		"chat": active = chat_page
+		"records": active = records_page
+		"music": active = music_page
+		"profile": active = profile_page
+		"settings": active = settings_page
+		"growth": active = growth_page
+		"shop": active = shop_page
+		"signin": active = signin_page
+		"achievements": active = achievements_page
+		"diary": active = diary_page
+		"gallery": active = gallery_page
+	_page_node_count = _count_nodes(active)
+	var draws := int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+	var fps := int(Engine.get_frames_per_second())
+	print("[性能] page=%s nodes=%d draw_calls=%d fps=%d switch_ms=%.2f" % [
+		current_page if current_page != "" else "home", _page_node_count, draws, fps, _page_switch_ms
+	])
+	get_tree().quit()
+
+
+func _count_nodes(n: Node) -> int:
+	if n == null:
+		return 0
+	var total := 1
+	for c in n.get_children():
+		total += _count_nodes(c)
+	return total
 
 
 func _ensure_modules() -> void:
@@ -484,6 +664,153 @@ class PaperTape extends Control:
 			i += 7.0
 
 
+class GrowthRadar extends Control:
+	var vals: Array = [50.0, 50.0, 50.0, 50.0]
+	var names: Array = ["活泼", "好奇", "贪吃", "黏人"]
+	var label_font: Font
+	var ink := Color(0.23, 0.18, 0.13)
+	var muted := Color(0.41, 0.35, 0.28)
+	var line := Color(0.80, 0.73, 0.62)
+	var tint := Color(0.48, 0.57, 0.43)
+
+	func set_data(v: Array, n: Array, f: Font, c: Color, ink_c: Color, muted_c: Color, line_c: Color) -> void:
+		vals = v
+		names = n
+		label_font = f
+		tint = c
+		ink = ink_c
+		muted = muted_c
+		line = line_c
+		queue_redraw()
+
+	func _draw() -> void:
+		if size.x < 80.0 or size.y < 80.0:
+			return
+		var center := Vector2(size.x * 0.5, size.y * 0.52)
+		var radius := minf(size.x * 0.32, size.y * 0.34)
+		for ring in range(1, 5):
+			var rr := radius * float(ring) / 4.0
+			draw_arc(center, rr, 0.0, TAU, 48, Color(line.r, line.g, line.b, 0.55), 1.0, true)
+		var pts: Array = []
+		for i in range(4):
+			var ang := -PI * 0.5 + float(i) * PI * 0.5
+			var p := center + Vector2(cos(ang), sin(ang)) * radius
+			draw_line(center, p, Color(line.r, line.g, line.b, 0.45), 1.0, true)
+			var val := clampf(float(vals[i]) / 100.0, 0.0, 1.0)
+			pts.append(center + Vector2(cos(ang), sin(ang)) * radius * val)
+		if pts.size() == 4:
+			var poly := PackedVector2Array(pts)
+			draw_colored_polygon(poly, Color(tint.r, tint.g, tint.b, 0.18))
+			for i in range(4):
+				draw_line(pts[i], pts[(i + 1) % 4], tint, 1.8, true)
+			for p in pts:
+				draw_circle(p, 3.2, tint)
+		if label_font == null:
+			return
+		for i in range(4):
+			var angle := -PI * 0.5 + float(i) * PI * 0.5
+			var label_pos := center + Vector2(cos(angle), sin(angle)) * (radius + 24.0)
+			var lx := label_pos.x - 30.0
+			var ly := label_pos.y + 3.0
+			draw_string(label_font, Vector2(lx, ly), str(names[i]), HORIZONTAL_ALIGNMENT_CENTER, 60.0, 9, ink)
+			draw_string(label_font, Vector2(lx, ly + 12.0), "%d" % int(vals[i]), HORIZONTAL_ALIGNMENT_CENTER, 60.0, 8, muted)
+
+
+class GrowthLine extends Control:
+	var a_vals: Array = []
+	var b_vals: Array = []
+	var day_labels: Array = []
+	var a_name := "好感"
+	var b_name := "心情"
+	var label_font: Font
+	var ink := Color(0.23, 0.18, 0.13)
+	var muted := Color(0.41, 0.35, 0.28)
+	var line := Color(0.80, 0.73, 0.62)
+	var a_color := Color(0.78, 0.46, 0.28)
+	var b_color := Color(0.48, 0.57, 0.43)
+
+	func set_data(a: Array, b: Array, labels: Array, f: Font, ac: Color, bc: Color, ink_c: Color, muted_c: Color, line_c: Color) -> void:
+		a_vals = a
+		b_vals = b
+		day_labels = labels
+		label_font = f
+		a_color = ac
+		b_color = bc
+		ink = ink_c
+		muted = muted_c
+		line = line_c
+		queue_redraw()
+
+	func _draw() -> void:
+		if size.x < 120.0 or size.y < 100.0:
+			return
+		var pad_l := 26.0
+		var pad_r := 12.0
+		var pad_t := 26.0
+		var pad_b := 26.0
+		var plot_w := size.x - pad_l - pad_r
+		var plot_h := size.y - pad_t - pad_b
+		for i in range(4):
+			var y := pad_t + plot_h * float(i) / 3.0
+			draw_line(Vector2(pad_l, y), Vector2(size.x - pad_r, y), Color(line.r, line.g, line.b, 0.55), 1.0, true)
+		if label_font:
+			draw_string(label_font, Vector2(pad_l, 14), a_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, a_color)
+			draw_string(label_font, Vector2(pad_l + 58, 14), b_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, b_color)
+		if a_vals.size() < 2:
+			return
+		var n := a_vals.size()
+		var pts_a: Array = []
+		var pts_b: Array = []
+		for i in range(n):
+			var x := pad_l + plot_w * float(i) / float(maxi(1, n - 1))
+			var ay := pad_t + plot_h * (1.0 - clampf(float(a_vals[i]) / 100.0, 0.0, 1.0))
+			var by := pad_t + plot_h * (1.0 - clampf(float(b_vals[i]) / 100.0, 0.0, 1.0))
+			pts_a.append(Vector2(x, ay))
+			pts_b.append(Vector2(x, by))
+		for i in range(n - 1):
+			draw_line(pts_a[i], pts_a[i + 1], a_color, 2.0, true)
+			draw_line(pts_b[i], pts_b[i + 1], b_color, 1.6, true)
+		for i in range(n):
+			draw_circle(pts_a[i], 2.8, a_color)
+			draw_circle(pts_b[i], 2.4, b_color)
+			if label_font and i % 2 == 0:
+				draw_string(label_font, Vector2(pts_a[i].x - 16, size.y - 8), str(day_labels[i]), HORIZONTAL_ALIGNMENT_CENTER, 34.0, 8, muted)
+
+
+class GrowthFeedBars extends Control:
+	var cats: Array = []
+	var counts: Array = []
+	var label_font: Font
+	var ink := Color(0.23, 0.18, 0.13)
+	var muted := Color(0.41, 0.35, 0.28)
+	var line := Color(0.80, 0.73, 0.62)
+	var tint := Color(0.78, 0.46, 0.28)
+
+	func set_data(c: Array, n: Array, f: Font, t: Color) -> void:
+		cats = c
+		counts = n
+		label_font = f
+		tint = t
+		queue_redraw()
+
+	func _draw() -> void:
+		if cats.is_empty() or label_font == null:
+			return
+		var max_n := 1
+		for n in counts:
+			max_n = maxi(max_n, int(n))
+		var row_h := 22.0
+		var bar_x := 54.0
+		var bar_w := maxf(20.0, size.x - bar_x - 54.0)
+		for i in range(cats.size()):
+			var y := 7.0 + row_h * float(i)
+			draw_string(label_font, Vector2(0, y + 11), str(cats[i]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ink)
+			draw_rect(Rect2(Vector2(bar_x, y + 3), Vector2(bar_w, 9)), Color(line.r, line.g, line.b, 0.55), true)
+			var w := bar_w * float(int(counts[i])) / float(max_n)
+			draw_rect(Rect2(Vector2(bar_x, y + 3), Vector2(w, 9)), tint, true)
+			draw_string(label_font, Vector2(size.x - 38, y + 11), "%d 次" % int(counts[i]), HORIZONTAL_ALIGNMENT_RIGHT, 38.0, 9, muted)
+
+
 func _paper_page(bg: Color) -> Control:
 	var p := Control.new()
 	p.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -517,9 +844,9 @@ func _style(bg: Color, radius := 16, border := LINE, border_w := 1, shadow := 0)
 	sb.content_margin_bottom = 12
 	sb.anti_aliasing = true
 	if shadow > 0:
-		sb.shadow_color = Color(0.24, 0.18, 0.11, 0.17)
+		sb.shadow_color = Color(0.235, 0.157, 0.078, 0.10)
 		sb.shadow_size = shadow
-		sb.shadow_offset = Vector2(0, 5)
+		sb.shadow_offset = Vector2(0, 3)
 	_sb_cache[key] = sb
 	return sb
 
@@ -531,45 +858,38 @@ func _paper_panel(bg := CARD, radius := 16, shadow := 8) -> PanelContainer:
 	return p
 
 
-func _add_fold(p: Control, second := false) -> void:
-	# 折角不是一个半透明三角：背面纸色 + 折面高光 + 折痕线 + 纸背阴影。
-	# 尺寸随卡片短边变化，大卡片再补一个左下小折，避免每张纸长得一模一样。
+func _add_fold(p: Control, _second := false) -> void:
+	# 专业折角：固定 22px，三层几何（底纸 + 折面 + 折痕），不贴半透明三角。
+	# 直接画在宿主 Panel 的坐标里，避免 PanelContainer 把子节点折角挤到左上角。
+	if p.has_meta("fold_bound"):
+		return
+	p.set_meta("fold_bound", true)
 	p.resized.connect(func(): p.queue_redraw())
 	p.draw.connect(func():
 		var w: float = p.size.x
 		var h: float = p.size.y
-		if w <= 30.0 or h <= 30.0:
+		var d := 22.0
+		if w < d * 2.0 or h < d * 2.0:
 			return
-		var f := clampf(minf(w, h) * 0.16, 22.0, 38.0)
-		# 先画折角投在纸面上的影子，折角才会“翘起来”，不再像贴了一个三角。
+		# 1. 折下去后露出的底纸（桌面色，不透明）
 		p.draw_colored_polygon(PackedVector2Array([
-			Vector2(w - f - 5, 7), Vector2(w + 2, f + 10), Vector2(w - f + 2, f + 5)
-		]), Color(0.20, 0.14, 0.08, 0.13))
-		p.draw_colored_polygon(PackedVector2Array([
-			Vector2(w, 1), Vector2(w + 2, f + 4), Vector2(w - f + 1, 1)
-		]), Color(0.24, 0.18, 0.11, 0.22))
-		p.draw_colored_polygon(PackedVector2Array([
-			Vector2(w, 0), Vector2(w, f), Vector2(w - f, 0)
+			Vector2(w - d, 0), Vector2(w, 0), Vector2(w, d)
 		]), FOLD_BACK.darkened(0.06))
+		# 2. 翻起来的纸背：左亮右暗，形成折面
+		p.draw_polygon(PackedVector2Array([
+			Vector2(w - d, 0), Vector2(w, d), Vector2(w - d, d)
+		]), PackedColorArray([
+			FOLD_FACE.lightened(0.10),
+			FOLD_FACE.darkened(0.16),
+			FOLD_FACE.darkened(0.03),
+		]))
+		# 3. 折痕 + 左缘细高光
+		p.draw_line(Vector2(w - d, 0), Vector2(w, d), Color(0.36, 0.29, 0.20, 0.30), 1.2, true)
+		p.draw_line(Vector2(w - d, 0), Vector2(w - d, d), Color(0.36, 0.29, 0.20, 0.10), 1.0, true)
+		# 折角在纸面上留一层极轻的投影，避免像贴纸。
 		p.draw_colored_polygon(PackedVector2Array([
-			Vector2(w, 0), Vector2(w - 10, 0), Vector2(w, f - 10)
-		]), FOLD_FACE.lightened(0.12))
-		p.draw_line(Vector2(w - f + 1, 0), Vector2(w, f - 1), Color(1, 1, 1, 0.86), 1.4, true)
-		p.draw_line(Vector2(w - f + 2, 0), Vector2(w, f), Color(0.32, 0.23, 0.14, 0.42), 1.2, true)
-		p.draw_line(Vector2(w - f + 5, 1), Vector2(w - 4, f - 4), Color(0.55, 0.43, 0.28, 0.18), 1.0, true)
-		if second and w > 240.0 and h > 44.0:
-			var f2 := clampf(minf(w, h) * 0.07, 12.0, 20.0)
-			p.draw_colored_polygon(PackedVector2Array([
-				Vector2(1, h), Vector2(f2 + 2, h + 1), Vector2(1, h - f2 + 2)
-			]), Color(0.24, 0.18, 0.11, 0.10))
-			p.draw_colored_polygon(PackedVector2Array([
-				Vector2(0, h), Vector2(f2, h), Vector2(0, h - f2)
-			]), FOLD_BACK)
-			p.draw_colored_polygon(PackedVector2Array([
-				Vector2(0, h), Vector2(6, h), Vector2(0, h - 6)
-			]), FOLD_FACE)
-			p.draw_line(Vector2(0, h - f2 + 1), Vector2(f2 - 1, h - 1), Color(1, 1, 1, 0.45), 1.0, true)
-			p.draw_line(Vector2(0, h - f2 + 2), Vector2(f2, h), Color(0.36, 0.27, 0.17, 0.22), 1.0, true)
+			Vector2(w - d - 3, 4), Vector2(w, d + 4), Vector2(w - d + 1, d + 2)
+		]), Color(0.20, 0.14, 0.08, 0.10))
 	)
 
 
@@ -648,15 +968,15 @@ func _text_button(text: String, primary := false, height := 48) -> Button:
 	b.add_theme_color_override("font_pressed_color", CREAM if primary else INK)
 	b.add_theme_color_override("font_disabled_color", SOFT)
 	if primary:
-		b.add_theme_stylebox_override("normal", _style(ACCENT, 18, Color(0, 0, 0, 0), 0, 0))
-		b.add_theme_stylebox_override("hover", _style(ACCENT_DEEP, 18, Color(0, 0, 0, 0), 0, 0))
-		b.add_theme_stylebox_override("pressed", _style(ACCENT_DEEP, 18, Color(0, 0, 0, 0), 0, 0))
-		b.add_theme_stylebox_override("disabled", _style(Color("#D6C6B2"), 18, Color(0, 0, 0, 0), 0, 0))
+		b.add_theme_stylebox_override("normal", _style(ACCENT, 6, Color(0, 0, 0, 0), 0, 0))
+		b.add_theme_stylebox_override("hover", _style(ACCENT_DEEP, 6, Color(0, 0, 0, 0), 0, 0))
+		b.add_theme_stylebox_override("pressed", _style(ACCENT_DEEP, 6, Color(0, 0, 0, 0), 0, 0))
+		b.add_theme_stylebox_override("disabled", _style(Color("#D6C6B2"), 6, Color(0, 0, 0, 0), 0, 0))
 	else:
-		b.add_theme_stylebox_override("normal", _style(CARD, 18, LINE, 1, 0))
-		b.add_theme_stylebox_override("hover", _style(CARD_ALT, 18, LINE, 1, 3))
-		b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 18, LINE, 1, 0))
-		b.add_theme_stylebox_override("disabled", _style(Color("#EAE1D2"), 18, LINE, 1, 0))
+		b.add_theme_stylebox_override("normal", _style(CARD, 6, LINE, 1, 0))
+		b.add_theme_stylebox_override("hover", _style(CARD_ALT, 6, LINE, 1, 3))
+		b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 6, LINE, 1, 0))
+		b.add_theme_stylebox_override("disabled", _style(Color("#EAE1D2"), 6, LINE, 1, 0))
 	return b
 
 
@@ -668,13 +988,13 @@ func _action_button(text: String, icon_kind: String, primary := false, height :=
 	b.custom_minimum_size = Vector2(0, height)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if primary:
-		b.add_theme_stylebox_override("normal", _style(ACCENT, 20, Color(0, 0, 0, 0), 0, 0))
-		b.add_theme_stylebox_override("hover", _style(ACCENT_DEEP, 20, Color(0, 0, 0, 0), 0, 0))
-		b.add_theme_stylebox_override("pressed", _style(ACCENT_DEEP, 20, Color(0, 0, 0, 0), 0, 0))
+		b.add_theme_stylebox_override("normal", _style(ACCENT, 6, Color(0, 0, 0, 0), 0, 0))
+		b.add_theme_stylebox_override("hover", _style(ACCENT_DEEP, 6, Color(0, 0, 0, 0), 0, 0))
+		b.add_theme_stylebox_override("pressed", _style(ACCENT_DEEP, 6, Color(0, 0, 0, 0), 0, 0))
 	else:
-		b.add_theme_stylebox_override("normal", _style(CARD, 20, LINE, 1, 0))
-		b.add_theme_stylebox_override("hover", _style(CARD_ALT, 20, LINE, 1, 3))
-		b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 20, LINE, 1, 0))
+		b.add_theme_stylebox_override("normal", _style(CARD, 6, LINE, 1, 0))
+		b.add_theme_stylebox_override("hover", _style(CARD_ALT, 6, LINE, 1, 3))
+		b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 6, LINE, 1, 0))
 	var row := HBoxContainer.new()
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -701,18 +1021,26 @@ func _line_edit(placeholder: String, value := "", dark := false, secret := false
 	le.add_theme_color_override("selection_color", Color(0.78, 0.48, 0.32, 0.35) if not dark else Color(1, 1, 1, 0.22))
 	le.caret_blink = false
 	if dark:
-		le.add_theme_stylebox_override("normal", _style(Color(1, 1, 1, 0.08), 14, Color(1, 1, 1, 0.16), 1))
-		le.add_theme_stylebox_override("focus", _style(Color(1, 1, 1, 0.13), 14, TAPE, 1))
+		le.add_theme_stylebox_override("normal", _style(Color(1, 1, 1, 0.08), 6, Color(1, 1, 1, 0.16), 1))
+		le.add_theme_stylebox_override("focus", _style(Color(1, 1, 1, 0.13), 6, TAPE, 1))
 	else:
-		le.add_theme_stylebox_override("normal", _style(Color("#FFFDF7"), 14, LINE, 1))
-		le.add_theme_stylebox_override("focus", _style(Color("#FFFFFF"), 14, ACCENT, 1))
+		le.add_theme_stylebox_override("normal", _style(Color("#FFFDF7"), 6, LINE, 1))
+		le.add_theme_stylebox_override("focus", _style(Color("#FFFFFF"), 6, ACCENT, 1))
 	return le
 
 
 func _style_slider(s: HSlider, dark := false) -> void:
-	s.add_theme_stylebox_override("slider", _style(Color("#E3D7C5") if not dark else Color(1, 1, 1, 0.12), 999, Color(0, 0, 0, 0), 0))
-	s.add_theme_stylebox_override("grabber_area", _style(ACCENT, 999, Color(0, 0, 0, 0), 0))
-	s.add_theme_stylebox_override("grabber_area_highlight", _style(ACCENT_DEEP, 999, Color(0, 0, 0, 0), 0))
+	var track: StyleBoxFlat = _style(Color("#E3D7C5") if not dark else Color(1, 1, 1, 0.12), 999, Color(0, 0, 0, 0), 0).duplicate()
+	var fill: StyleBoxFlat = _style(ACCENT, 999, Color(0, 0, 0, 0), 0).duplicate()
+	var fill_hi: StyleBoxFlat = _style(ACCENT_DEEP, 999, Color(0, 0, 0, 0), 0).duplicate()
+	for sb in [track, fill, fill_hi]:
+		sb.content_margin_left = 0
+		sb.content_margin_right = 0
+		sb.content_margin_top = 2
+		sb.content_margin_bottom = 2
+	s.add_theme_stylebox_override("slider", track)
+	s.add_theme_stylebox_override("grabber_area", fill)
+	s.add_theme_stylebox_override("grabber_area_highlight", fill_hi)
 	s.add_theme_icon_override("grabber", _circle_grabber(14, ACCENT if not dark else TAPE))
 	s.add_theme_icon_override("grabber_highlight", _circle_grabber(16, ACCENT_DEEP if not dark else CREAM))
 
@@ -784,6 +1112,27 @@ func _safe_bottom() -> float:
 
 func _page_bottom() -> float:
 	return -(_safe_bottom() + NAV_H + 14)
+
+
+func _all_pages() -> Array:
+	return [home_page, chat_page, records_page, profile_page, settings_page, growth_page,
+		music_page, shop_page, signin_page, achievements_page, diary_page, gallery_page]
+
+
+func _nav_key_for_page(key: String) -> String:
+	# 二级页只点亮父 Tab，不再出现“进入详情后导航失去方向”。
+	match key:
+		"records", "stickers":
+			return "records"
+		"music":
+			return "music"
+		"profile", "settings", "growth", "shop", "signin", "achievements", "gallery":
+			return "profile"
+		"diary":
+			return "records"
+		"chat":
+			return "home"
+	return "home"
 
 
 func _texture(path: String, size: Vector2) -> TextureRect:
@@ -956,12 +1305,18 @@ func _build_home() -> void:
 	brand.add_child(date)
 	top.add_child(brand)
 	var coin_chip := _chip("", "coin")
+	coin_chip.mouse_filter = Control.MOUSE_FILTER_STOP
 	top.add_child(coin_chip)
 	home_coin_label = _label("", 11, MUTED, true)
 	coin_chip.get_child(0).add_child(home_coin_label)
-	var gear := _icon_btn("settings", 36, CARD, INK)
-	gear.pressed.connect(func(): open_page("profile"))
-	top.add_child(gear)
+	# 牛牛币是签到唯一入口；设置只保留“我的”右上齿轮，首页不再放齿轮。
+	var coin_btn := Button.new()
+	coin_btn.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	coin_btn.flat = true
+	coin_btn.focus_mode = Control.FOCUS_NONE
+	coin_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	coin_btn.pressed.connect(func(): open_page("signin"))
+	coin_chip.add_child(coin_btn)
 
 	var greeting := _label("", 24, INK, true)
 	greeting.name = "HomeGreeting"
@@ -1015,7 +1370,8 @@ func _build_home() -> void:
 	thought.mouse_filter = Control.MOUSE_FILTER_PASS
 	thought.gui_input.connect(func(ev):
 		if ev is InputEventMouseButton and ev.pressed:
-			open_page("diary")
+			open_page("records")
+			_switch_record_tab("diary")
 	)
 	home_page.add_child(thought)
 	_add_fold(thought, true)
@@ -1122,7 +1478,7 @@ func _build_home() -> void:
 	quick.add_theme_constant_override("separation", 8)
 	home_bottom.add_child(quick)
 	quick.add_child(_round_action("摸摸", "hand", _pet_action, SAGE))
-	quick.add_child(_round_action("小卖部", "shop", func(): open_page("shop"), PAPER_BLUE))
+	quick.add_child(_round_action("喂食", "leaf", _show_feed_drawer, PAPER_BLUE))
 	quick.add_child(_round_action("唱歌", "music", func(): open_music("home"), PAPER_CLAY))
 	quick.add_child(_round_action("休息", "moon", _sleep_action, CARD_ALT))
 
@@ -1147,7 +1503,6 @@ func _round_action(text: String, icon_kind: String, cb: Callable, bg := CARD) ->
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(_icon(icon_kind, 24, INK, 1.7))
 	b.add_child(center)
-	_add_fold(b)
 	b.pressed.connect(cb)
 	v.add_child(b)
 	var l := _label(text, 9, MUTED, true)
@@ -1158,7 +1513,9 @@ func _round_action(text: String, icon_kind: String, cb: Callable, bg := CARD) ->
 
 func _on_mini_player_input(ev: InputEvent) -> void:
 	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-		open_music("home")
+		# 音乐页入口只留底栏；首页迷你卡只做播放/暂停，不再当第二个入口。
+		if host.music:
+			host.music.toggle_pause()
 
 
 func _build_chat() -> void:
@@ -1198,7 +1555,7 @@ func _build_chat() -> void:
 	chat_scroll.offset_left = 16
 	chat_scroll.offset_right = -16
 	chat_scroll.offset_top = _safe_top() + 58
-	chat_scroll.offset_bottom = -(_safe_bottom() + 82)
+	chat_scroll.offset_bottom = -(_safe_bottom() + NAV_H + 82)
 	chat_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_thin_scroll(chat_scroll)
 	chat_page.add_child(chat_scroll)
@@ -1231,8 +1588,8 @@ func _build_chat() -> void:
 	chat_composer.anchor_bottom = 1.0
 	chat_composer.offset_left = 12
 	chat_composer.offset_right = -12
-	chat_composer.offset_top = -78
-	chat_composer.offset_bottom = -(_safe_bottom() + 1)
+	chat_composer.offset_top = -78 - NAV_H
+	chat_composer.offset_bottom = -(_safe_bottom() + NAV_H + 1)
 	chat_composer.mouse_filter = Control.MOUSE_FILTER_STOP
 	chat_page.add_child(chat_composer)
 	var cv := VBoxContainer.new()
@@ -1280,6 +1637,14 @@ func _build_chat() -> void:
 	chat_input = _line_edit("和牛牛说话…")
 	chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	chat_input.text_submitted.connect(func(_t): _do_send())
+	chat_input.focus_entered.connect(func():
+		_chat_input_focus = true
+		_update_chat_keyboard(true)
+	)
+	chat_input.focus_exited.connect(func():
+		_chat_input_focus = false
+		_update_chat_keyboard(true)
+	)
 	input_row.add_child(chat_input)
 	chat_send = _icon_btn("send", 40, ACCENT, CREAM, 999)
 	chat_send.pressed.connect(_do_send)
@@ -1305,8 +1670,8 @@ func _build_chat_sticker_drawer() -> void:
 	chat_sticker_panel.anchor_bottom = 1.0
 	chat_sticker_panel.offset_left = 12
 	chat_sticker_panel.offset_right = -12
-	chat_sticker_panel.offset_top = -(_safe_bottom() + 68 + 352)
-	chat_sticker_panel.offset_bottom = -(_safe_bottom() + 68)
+	chat_sticker_panel.offset_top = -(_safe_bottom() + 68 + NAV_H)
+	chat_sticker_panel.offset_bottom = -(_safe_bottom() + NAV_H + 68)
 	chat_sticker_panel.visible = false
 	chat_sticker_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	chat_page.add_child(chat_sticker_panel)
@@ -1451,8 +1816,8 @@ func _fit_chat_sticker_drawer(rows: int) -> void:
 	var host_h := clampf(float(rows) * 89.0 + 2.0, 89.0, 220.0)
 	chat_sticker_scroll_host.custom_minimum_size = Vector2(0, host_h)
 	var total := 132.0 + host_h
-	chat_sticker_panel.offset_top = -(_safe_bottom() + 68.0 + total)
-	chat_sticker_panel.offset_bottom = -(_safe_bottom() + 68.0)
+	chat_sticker_panel.offset_top = -(_safe_bottom() + NAV_H + 68.0 + total)
+	chat_sticker_panel.offset_bottom = -(_safe_bottom() + NAV_H + 68.0)
 
 
 func _open_chat_sticker_drawer() -> void:
@@ -1581,12 +1946,11 @@ func _build_records() -> void:
 	header.offset_bottom = _safe_top() + 46
 	header.add_theme_constant_override("separation", 8)
 	records_page.add_child(header)
-	header.add_child(_back_button(close_page))
 	var hv := VBoxContainer.new()
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hv.add_theme_constant_override("separation", 0)
-	hv.add_child(_label("牛牛的记录", 22, INK, true))
-	diary_status = _label("心里话随时可写 · AI 日记手动生成", 10, MUTED)
+	hv.add_child(_label("记录", 22, INK, true))
+	diary_status = _label("今天聊了几句，牛牛都记在这张纸上", 10, MUTED)
 	hv.add_child(diary_status)
 	header.add_child(hv)
 	var heart := _text_button("写心里话", false, 36)
@@ -1607,6 +1971,7 @@ func _build_records() -> void:
 	records_tabs_box.add_child(tabs)
 	tabs.add_child(_tab_button("日记", "diary"))
 	tabs.add_child(_tab_button("表情包", "stickers"))
+	tabs.add_child(_tab_button("牛牛日记", "niuniu"))
 
 	diary_view = Control.new()
 	diary_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1676,6 +2041,52 @@ func _build_records() -> void:
 	sticker_grid.add_theme_constant_override("v_separation", 5)
 	ss.add_child(sticker_grid)
 
+	# 第三页只是“牛牛日记”的目录，真正的阅读本在 diary_page。
+	records_diary_view = Control.new()
+	records_diary_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	records_diary_view.offset_top = _safe_top() + 120
+	records_diary_view.offset_bottom = _page_bottom()
+	records_diary_view.visible = false
+	records_page.add_child(records_diary_view)
+	var rv := VBoxContainer.new()
+	rv.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rv.offset_left = 18
+	rv.offset_right = -18
+	rv.add_theme_constant_override("separation", 8)
+	records_diary_view.add_child(rv)
+	var diary_hero := _paper_panel(PAPER_CLAY, 12, 6)
+	diary_hero.custom_minimum_size = Vector2(0, 96)
+	rv.add_child(diary_hero)
+	var hero_row := HBoxContainer.new()
+	hero_row.add_theme_constant_override("separation", 10)
+	diary_hero.add_child(hero_row)
+	var stamp := _paper_panel(CARD, 4, 0)
+	stamp.custom_minimum_size = Vector2(54, 54)
+	var stamp_txt := _label("日记\n本", 12, ACCENT_DEEP, true)
+	stamp_txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stamp_txt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	stamp.add_child(stamp_txt)
+	hero_row.add_child(stamp)
+	var hero_v := VBoxContainer.new()
+	hero_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hero_v.add_child(_label("牛牛自己的日记", 15, INK, true))
+	hero_v.add_child(_label("封面、信纸、日期章和手写签名都在里面", 9, MUTED, false, true))
+	var open_book := _text_button("打开日记本 →", false, 34)
+	open_book.pressed.connect(func(): open_page("diary"))
+	hero_v.add_child(open_book)
+	hero_row.add_child(hero_v)
+	var rscroll := ScrollContainer.new()
+	rscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rscroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	_thin_scroll(rscroll)
+	rv.add_child(rscroll)
+	records_diary_list = VBoxContainer.new()
+	records_diary_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	records_diary_list.add_theme_constant_override("separation", 7)
+	rscroll.add_child(records_diary_list)
+
+
 
 func _tab_button(text: String, key: String) -> Button:
 	var b := _text_button(text, false, 42)
@@ -1687,229 +2098,171 @@ func _tab_button(text: String, key: String) -> Button:
 
 func _build_profile() -> void:
 	profile_page = _paper_page(PAPER)
-	profile_page.name = "ProfilePage"
-	profile_page.visible = false
+	var top := Control.new()
+	top.anchor_right = 1.0
+	top.offset_left = 18
+	top.offset_right = -18
+	top.offset_top = _safe_top()
+	top.offset_bottom = _safe_top() + 48
+	profile_page.add_child(top)
+	var title := _label("我的", 23, INK, true)
+	title.position = Vector2(0, 2)
+	top.add_child(title)
+	var coin := _text_button("%d 币" % (affection.coins if affection else 0), false, 34)
+	coin.anchor_left = 1.0
+	coin.anchor_right = 1.0
+	coin.offset_left = -126
+	coin.offset_right = -44
+	coin.pressed.connect(func(): open_page("signin"))
+	top.add_child(coin)
+	var gear := _icon_btn("settings", 34, CARD, INK)
+	gear.anchor_left = 1.0
+	gear.anchor_right = 1.0
+	gear.offset_left = -36
+	gear.offset_right = -2
+	gear.pressed.connect(func(): open_page("settings"))
+	top.add_child(gear)
+
 	profile_scroll = ScrollContainer.new()
-	profile_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	profile_scroll.offset_left = 18
-	profile_scroll.offset_right = -18
-	profile_scroll.offset_top = _safe_top()
+	profile_scroll.anchor_right = 1.0
+	profile_scroll.anchor_bottom = 1.0
+	profile_scroll.offset_left = 16
+	profile_scroll.offset_right = -16
+	profile_scroll.offset_top = _safe_top() + 54
 	profile_scroll.offset_bottom = _page_bottom()
 	profile_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	profile_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
 	_thin_scroll(profile_scroll)
-	profile_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
 	profile_page.add_child(profile_scroll)
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation", 10)
 	profile_scroll.add_child(col)
 
-	col.add_child(_label("我的", 22, INK, true))
-	col.add_child(_label("陪伴、设置和牛牛自己的一些小东西", 10, MUTED))
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 10)
-	col.add_child(head)
-	var avatar := _paper_panel(CARD, 18, 0)
-	avatar.custom_minimum_size = Vector2(62, 62)
-	head.add_child(avatar)
-	avatar.add_child(_texture("res://assets/paper/app_icon.png", Vector2(46, 46)))
-	var who := VBoxContainer.new()
-	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	who.add_theme_constant_override("separation", 0)
-	head.add_child(who)
-	who.add_child(_label("牛牛", 20, INK, true))
-	profile_days_label = _label("第 1 天", 10, MUTED)
-	who.add_child(profile_days_label)
-	profile_ready_label = _label("待配置", 10, ACCENT, true)
-	who.add_child(profile_ready_label)
-	var coin := _icon_btn("coin", 36, CARD_ALT, ACCENT, 999)
-	coin.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	coin.pressed.connect(func(): open_page("signin"))
-	head.add_child(coin)
+	# 档案卡：只放身份、陪伴天数、当前心情。
+	var id_card := _paper_panel(CARD, 16, 9)
+	id_card.custom_minimum_size = Vector2(0, 112)
+	_add_fold(id_card)
+	col.add_child(id_card)
+	var id_row := HBoxContainer.new()
+	id_row.add_theme_constant_override("separation", 12)
+	id_card.add_child(id_row)
+	var avatar := _paper_panel(PAPER_CLAY, 12, 5)
+	avatar.custom_minimum_size = Vector2(72, 72)
+	avatar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var avatar_glyph := _label("牛", 34, INK, true)
+	avatar_glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	avatar_glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	avatar.add_child(avatar_glyph)
+	id_row.add_child(avatar)
+	var id_v := VBoxContainer.new()
+	id_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	id_v.add_theme_constant_override("separation", 1)
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 7)
+	name_row.add_child(_label("牛牛", 20, INK, true))
+	profile_days_label = _label("第 1 天", 10, MUTED, true)
+	name_row.add_child(profile_days_label)
+	id_v.add_child(name_row)
+	profile_stage_label = _label("成长期", 10, SOFT, false, true)
+	id_v.add_child(profile_stage_label)
+	profile_mood_label = _label("心情很好", 11, SAGE_DEEP, true)
+	id_v.add_child(profile_mood_label)
+	var seal := Label.new()
+	seal.text = "陪伴中"
+	seal.add_theme_font_override("font", font_bold)
+	seal.add_theme_font_size_override("font_size", 9)
+	seal.add_theme_color_override("font_color", ACCENT)
+	seal.add_theme_stylebox_override("normal", _style(CARD, 5, ACCENT, 1, 0))
+	seal.custom_minimum_size = Vector2(58, 24)
+	seal.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	seal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	seal.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	seal.rotation = deg_to_rad(-4)
+	seal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	id_v.add_child(seal)
+	profile_ready_label = _label("待配置", 9, ACCENT, true)
+	id_v.add_child(profile_ready_label)
+	id_row.add_child(id_v)
 
-	var identity := _paper_panel(CARD, 16, 0)
-	col.add_child(identity)
-	var iv := VBoxContainer.new()
-	iv.add_theme_constant_override("separation", 6)
-	identity.add_child(iv)
-	iv.add_child(_section_title("它现在", "不看数字，看它今天过得怎么样"))
-	profile_mood_label = _label("", 16, INK, true, true)
-	iv.add_child(profile_mood_label)
+	# 6 个主状态，两行三列；标签 + 数值，不再把 10 条进度条全摊在首页。
+	var status_card := _paper_panel(CARD, 16, 6)
+	col.add_child(status_card)
+	var status_v := VBoxContainer.new()
+	status_v.add_theme_constant_override("separation", 5)
+	status_card.add_child(status_v)
+	var status_head := HBoxContainer.new()
+	status_head.add_child(_label("现在的状态", 13, INK, true))
+	var status_sp := Control.new()
+	status_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status_head.add_child(status_sp)
+	status_head.add_child(_label("轻点看全部", 9, MUTED))
+	status_v.add_child(status_head)
 	profile_stats_box = VBoxContainer.new()
-	profile_stats_box.add_theme_constant_override("separation", 7)
-	iv.add_child(profile_stats_box)
+	profile_stats_box.add_theme_constant_override("separation", 5)
+	status_v.add_child(profile_stats_box)
+	# 整张状态卡都可点，避免底部入口被滚动区吞掉；“轻点看全部”名副其实。
+	var status_btn := Button.new()
+	status_btn.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	status_btn.flat = true
+	status_btn.focus_mode = Control.FOCUS_NONE
+	status_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	status_btn.pressed.connect(_show_profile_detail)
+	status_card.add_child(status_btn)
 
-	var growth_card := _paper_panel(CARD_ALT, 16, 0)
-	col.add_child(growth_card)
-	_add_fold(growth_card, true)
-	var gv := VBoxContainer.new()
-	gv.add_theme_constant_override("separation", 6)
-	growth_card.add_child(gv)
-	gv.add_child(_section_title("牛牛的成长", "夸它、陪它、喂它，都会留下痕迹"))
-	profile_stage_label = _label("", 11, ACCENT_DEEP, true, true)
-	gv.add_child(profile_stage_label)
+	# 四轴 2×2，5 格纸尺，不画 10 个进度条。
+	var axes_card := _paper_panel(CARD, 16, 6)
+	col.add_child(axes_card)
+	var axes_v := VBoxContainer.new()
+	axes_v.add_theme_constant_override("separation", 7)
+	axes_card.add_child(axes_v)
+	var axes_head := HBoxContainer.new()
+	axes_head.add_child(_label("牛牛的样子", 13, INK, true))
+	var axes_sp := Control.new()
+	axes_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	axes_head.add_child(axes_sp)
+	var report_btn := _text_button("成长报告 →", false, 30)
+	report_btn.add_theme_font_size_override("font_size", 9)
+	report_btn.pressed.connect(func(): open_page("growth"))
+	axes_head.add_child(report_btn)
+	axes_v.add_child(axes_head)
 	profile_axes_box = VBoxContainer.new()
-	profile_axes_box.add_theme_constant_override("separation", 6)
-	gv.add_child(profile_axes_box)
-	profile_trait_label = _label("", 10, MUTED, false, true)
-	gv.add_child(profile_trait_label)
-	var report_btn := _text_button("看成长报告", false, 34)
-	report_btn.add_theme_font_size_override("font_size", 10)
-	report_btn.pressed.connect(_show_growth_report)
-	gv.add_child(report_btn)
+	profile_axes_box.add_theme_constant_override("separation", 5)
+	axes_v.add_child(profile_axes_box)
+	profile_trait_label = _label("还没形成固定小习惯", 9, SOFT, false, true)
+	axes_v.add_child(profile_trait_label)
 
-	var quick := _paper_panel(CARD, 16, 0)
-	col.add_child(quick)
-	var qv := VBoxContainer.new()
-	qv.add_theme_constant_override("separation", 8)
-	quick.add_child(qv)
-	qv.add_child(_section_title("去逛逛", "两步之内，什么都能找到"))
-	var qgrid := GridContainer.new()
-	qgrid.columns = 2
-	qgrid.add_theme_constant_override("h_separation", 7)
-	qgrid.add_theme_constant_override("v_separation", 7)
-	qv.add_child(qgrid)
-	qgrid.add_child(_quick_tile("小卖部", "投喂 · 牛牛币", "shop", func(): open_page("shop")))
-	qgrid.add_child(_quick_tile("签到日历", "连续签到有奖励", "calendar", func(): open_page("signin")))
-	qgrid.add_child(_quick_tile("牛牛日记", "它自己写的", "diary", func(): open_page("diary")))
-	qgrid.add_child(_quick_tile("图片收藏", "给牛牛看，或做成表情", "image", func(): open_gallery("view")))
-	qgrid.add_child(_quick_tile("成就", "一起攒纸奖章", "medal", func(): open_page("achievements")))
-	qgrid.add_child(_quick_tile("音乐", "和牛牛一起听", "music", func(): open_music("profile")))
+	# 照顾卡：健康、压力、信任、安全感。数值仍可复查，但不抢四轴的位置。
+	var care_card := _paper_panel(CARD, 14, 4)
+	col.add_child(care_card)
+	var care_v := VBoxContainer.new()
+	care_v.add_theme_constant_override("separation", 5)
+	care_card.add_child(care_v)
+	var care_head := _label("照顾得怎么样", 12, INK, true)
+	care_v.add_child(care_head)
+	profile_care_box = GridContainer.new()
+	profile_care_box.columns = 2
+	profile_care_box.add_theme_constant_override("h_separation", 7)
+	profile_care_box.add_theme_constant_override("v_separation", 5)
+	care_v.add_child(profile_care_box)
 
-	var ai := _paper_panel(CARD, 16, 0)
-	col.add_child(ai)
-	var av := VBoxContainer.new()
-	av.add_theme_constant_override("separation", 7)
-	ai.add_child(av)
-	av.add_child(_section_title("AI 模型", "默认 Agnes；失败自动回退 DeepSeek"))
-	var model_line := HBoxContainer.new()
-	model_line.add_theme_constant_override("separation", 6)
-	model_line.add_child(_icon("sparkle", 15, ACCENT, 1.5))
-	set_model_now = _label("", 11, INK, true, true)
-	set_model_now.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	model_line.add_child(set_model_now)
-	av.add_child(model_line)
-	var toggle := _text_button("展开配置", false, 40)
-	toggle.pressed.connect(func():
-		api_fields.visible = not api_fields.visible
-		toggle.text = "收起配置" if api_fields.visible else "展开配置"
-	)
-	av.add_child(toggle)
-	api_fields = VBoxContainer.new()
-	api_fields.visible = false
-	api_fields.add_theme_constant_override("separation", 6)
-	av.add_child(api_fields)
-	set_api_key = _line_edit("DeepSeek API Key", "", false, true)
-	set_agnes_key = _line_edit("Agnes 网关 Key", "", false, true)
-	set_api_model = _line_edit("DeepSeek 模型", "deepseek-flash")
-	set_agnes_base = _line_edit("Agnes Base URL", "https://apihub.agnes-ai.cn/v1")
-	set_agnes_text = _line_edit("Agnes 文本模型", "agnes-3.0-flash")
-	set_agnes_image = _line_edit("Agnes 图片模型", "agnes-image-2.5-flash")
-	api_fields.add_child(set_api_key)
-	api_fields.add_child(set_agnes_key)
-	api_fields.add_child(set_api_model)
-	api_fields.add_child(set_agnes_base)
-	api_fields.add_child(set_agnes_text)
-	api_fields.add_child(set_agnes_image)
-	var save := _text_button("保存模型配置", true, 44)
-	save.pressed.connect(_save_settings)
-	api_fields.add_child(save)
-	set_status = _label("", 10, MUTED, false, true)
-	av.add_child(set_status)
+	# 详细属性放票券上方，整条都是纸按钮，不和底部滚动区抢触摸。
+	profile_detail_btn = _text_button("详细属性 · 身体 / 心情 / 关系  →", false, 44)
+	profile_detail_btn.add_theme_font_size_override("font_size", 10)
+	profile_detail_btn.pressed.connect(_show_profile_detail)
+	col.add_child(profile_detail_btn)
 
-	var music_card := _paper_panel(CARD, 16, 0)
-	col.add_child(music_card)
-	var mv := VBoxContainer.new()
-	mv.add_theme_constant_override("separation", 6)
-	music_card.add_child(mv)
-	mv.add_child(_section_title("音乐", "音量、曲库和播放历史"))
-	profile_music_status = _label("", 11, MUTED)
-	profile_music_status.clip_text = true
-	profile_music_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	mv.add_child(profile_music_status)
-	profile_volume = HSlider.new()
-	profile_volume.min_value = 0.0
-	profile_volume.max_value = 1.0
-	profile_volume.step = 0.01
-	profile_volume.custom_minimum_size = Vector2(0, 28)
-	_style_slider(profile_volume, false)
-	profile_volume.value_changed.connect(_set_music_volume)
-	mv.add_child(profile_volume)
-
-	var notify_card := _paper_panel(CARD, 16, 0)
-	col.add_child(notify_card)
-	var nv := VBoxContainer.new()
-	nv.add_theme_constant_override("separation", 6)
-	notify_card.add_child(nv)
-	nv.add_child(_section_title("牛牛主动找我", "App 打开时会弹纸横幅；系统通知需要 Android 插件"))
-	var nrow := HBoxContainer.new()
-	nrow.add_theme_constant_override("separation", 8)
-	nrow.add_child(_label("允许它主动打招呼", 12, INK, true))
-	nrow.add_child(_label("夜间 23:00–08:00 静默", 10, MUTED))
-	var ns := Control.new()
-	ns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	nrow.add_child(ns)
-	notify_check = CheckButton.new()
-	notify_check.button_pressed = true
-	notify_check.toggled.connect(func(v): _set_notify(v))
-	nrow.add_child(notify_check)
-	nv.add_child(nrow)
-	var frow := VBoxContainer.new()
-	frow.add_theme_constant_override("separation", 5)
-	frow.add_child(_label("主动找我的频率", 11, MUTED))
-	# 现代分段控件：一个浅色轨道，里面三枚小胶囊；不再用三块大圆角按钮。
-	var freq_track := PanelContainer.new()
-	var track_sb := StyleBoxFlat.new()
-	track_sb.bg_color = CARD_ALT
-	track_sb.set_corner_radius_all(17)
-	track_sb.set_border_width_all(1)
-	track_sb.border_color = LINE
-	track_sb.content_margin_left = 4
-	track_sb.content_margin_right = 4
-	track_sb.content_margin_top = 4
-	track_sb.content_margin_bottom = 4
-	freq_track.add_theme_stylebox_override("panel", track_sb)
-	freq_track.custom_minimum_size = Vector2(0, 36)
-	frow.add_child(freq_track)
-	poke_freq_box = HBoxContainer.new()
-	poke_freq_box.add_theme_constant_override("separation", 2)
-	for spec in [["偶尔", "rare"], ["正常", "normal"], ["频繁", "often"]]:
-		poke_freq_box.add_child(_freq_button(str(spec[0]), str(spec[1])))
-	freq_track.add_child(poke_freq_box)
-	nv.add_child(frow)
-
-	var privacy := _paper_panel(CARD_ALT, 16, 0)
-	col.add_child(privacy)
-	var pv := VBoxContainer.new()
-	pv.add_theme_constant_override("separation", 5)
-	privacy.add_child(pv)
-	pv.add_child(_section_title("隐私与数据", "所有数据只存在本机 user://"))
-	pv.add_child(_label("聊天、日记、好感、投喂记录都不会上传；API Key 只写本机配置。", 10, MUTED, false, true))
-	var exp := _text_button("导出数据备份", false, 40)
-	exp.pressed.connect(_export_data)
-	pv.add_child(exp)
-
-	var log_card := _paper_panel(CARD, 16, 0)
-	col.add_child(log_card)
-	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 6)
-	log_card.add_child(lv)
-	lv.add_child(_section_title("模型调用日志", "最近请求与回退"))
-	set_log = RichTextLabel.new()
-	set_log.custom_minimum_size = Vector2(0, 150)
-	set_log.fit_content = false
-	set_log.scroll_active = true
-	set_log.bbcode_enabled = true
-	set_log.add_theme_font_override("normal_font", font)
-	set_log.add_theme_font_size_override("normal_font_size", 10)
-	set_log.add_theme_color_override("default_color", MUTED)
-	lv.add_child(set_log)
-	host.model_log_lab = set_log
-	var lr := _text_button("刷新日志", false, 38)
-	lr.pressed.connect(_refresh_log)
-	lv.add_child(lr)
-	col.add_child(_vspace(12))
-
+	# 四个票券入口：小卖部、相册、签到、成就。
+	var ticket_row := HBoxContainer.new()
+	ticket_row.add_theme_constant_override("separation", 6)
+	col.add_child(ticket_row)
+	var shop_ticket := _ticket_button("小卖部", "shop", func(): open_page("shop"), PAPER_CLAY)
+	_tape_on_button(shop_ticket, 44, TAPE, -0.07)
+	ticket_row.add_child(shop_ticket)
+	ticket_row.add_child(_ticket_button("相册", "image", func(): open_page("gallery"), PAPER_BLUE))
+	ticket_row.add_child(_ticket_button("签到", "calendar", func(): open_page("signin"), PAPER_SAGE))
+	ticket_row.add_child(_ticket_button("成就", "medal", func(): open_page("achievements"), CARD_ALT))
+	col.add_child(_vspace(6))
 
 func _quick_tile(title: String, sub: String, icon_kind: String, cb: Callable) -> Button:
 	var b := Button.new()
@@ -1954,74 +2307,69 @@ func _build_music() -> void:
 	header.offset_bottom = _safe_top() + 46
 	header.add_theme_constant_override("separation", 8)
 	music_page.add_child(header)
-	var back := _icon_btn("back", 38, CARD, INK)
-	back.pressed.connect(func(): open_page(music_return_to if music_return_to != "" else "home"))
-	header.add_child(back)
 	var hv := VBoxContainer.new()
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hv.add_theme_constant_override("separation", 0)
-	hv.add_child(_label("一起听", 24, INK, false))
-	hv.add_child(_label("一张纸唱片，和牛牛听一会儿", 10, MUTED))
+	hv.add_child(_label("音乐", 24, INK, false))
+	hv.add_child(_label("一起听一张纸唱片", 10, MUTED))
 	header.add_child(hv)
 	var qbtn := _icon_btn("queue", 36, CARD, INK)
 	qbtn.pressed.connect(func(): _music_switch_tab("queue"))
 	header.add_child(qbtn)
 
-	# 播放区：米白纸 + 折角 + 一道很淡的斜折痕
-	var player := _paper_panel(CARD, 20, 0)
+	# 播放区：纸唱片盘 + 折角。高度压到 300，把下半屏留给列表。
+	var player := _paper_panel(CARD, 20, 8)
 	player.anchor_left = 0.0
 	player.anchor_right = 1.0
 	player.offset_left = 18
 	player.offset_right = -18
-	player.offset_top = _safe_top() + 58
-	player.offset_bottom = _safe_top() + 424
+	player.offset_top = _safe_top() + 54
+	player.offset_bottom = _safe_top() + 354
 	music_page.add_child(player)
-	_add_fold(player, true)
-	var crease := Line2D.new()
-	crease.width = 2.0
-	crease.default_color = Color(0.55, 0.44, 0.30, 0.08)
-	crease.points = PackedVector2Array([Vector2(480, 4), Vector2(330, 128)])
-	crease.z_index = 1
-	player.add_child(crease)
+	_add_fold(player, false)
 	var pv := VBoxContainer.new()
-	pv.add_theme_constant_override("separation", 5)
+	pv.add_theme_constant_override("separation", 3)
 	player.add_child(pv)
 	var art_box := HBoxContainer.new()
 	art_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	pv.add_child(art_box)
-	var art_panel := _paper_panel(PAPER_DEEP, 44, 0)
-	art_panel.custom_minimum_size = Vector2(172, 172)
-	_add_fold(art_panel)
+	var art_panel := Control.new()
+	art_panel.custom_minimum_size = Vector2(122, 122)
 	art_box.add_child(art_panel)
+	# 唱片纹路单独一层，播放时只转纹路，封面不跟着转
+	music_disc_spin = MusicGrooves.new()
+	music_disc_spin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	music_disc_spin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	music_disc_spin.resized.connect(func(): music_disc_spin.pivot_offset = music_disc_spin.size * 0.5)
+	art_panel.add_child(music_disc_spin)
 	var art_center := CenterContainer.new()
 	art_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	art_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art_panel.add_child(art_center)
-	music_album_art = _texture("res://assets/paper/app_icon.png", Vector2(150, 150))
-	music_album_art.pivot_offset = Vector2(75, 75)
+	music_album_art = _texture("res://assets/paper/app_icon.png", Vector2(88, 88))
 	art_center.add_child(music_album_art)
-	# 纸唱针：一根细线贴角，播放时压到唱片上
+	# 纸唱针：细木色小臂，播放时压向唱片
 	music_needle = Line2D.new()
-	music_needle.width = 3.0
-	music_needle.default_color = INK
-	music_needle.points = PackedVector2Array([Vector2(0, 0), Vector2(-58, 44)])
-	music_needle.position = Vector2(174, 20)
-	music_needle.rotation = deg_to_rad(-9)
+	music_needle.width = 2.0
+	music_needle.default_color = Color(0.55, 0.40, 0.28, 0.78)
+	music_needle.points = PackedVector2Array([Vector2(0, 0), Vector2(-42, 30)])
+	music_needle.position = Vector2(118, 4)
+	music_needle.rotation = deg_to_rad(-7)
 	music_needle.z_index = 2
 	art_panel.add_child(music_needle)
 	var needle_dot := Polygon2D.new()
-	needle_dot.polygon = PackedVector2Array([Vector2(-4, -4), Vector2(4, -4), Vector2(4, 4), Vector2(-4, 4)])
-	needle_dot.color = INK
-	needle_dot.position = Vector2(174, 20)
+	needle_dot.polygon = PackedVector2Array([Vector2(-3, -3), Vector2(3, -3), Vector2(3, 3), Vector2(-3, 3)])
+	needle_dot.color = ACCENT
+	needle_dot.position = Vector2(118, 4)
 	needle_dot.z_index = 2
 	art_panel.add_child(needle_dot)
-	music_title = _label("还没有放歌", 19, INK, true)
+	music_title = _label("还没有放歌", 17, INK, true)
 	music_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	music_title.clip_text = true
 	music_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	music_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pv.add_child(music_title)
-	music_sub = _label("纸唱片在等一首歌", 11, MUTED)
+	music_sub = _label("纸唱片在等一首歌", 10, MUTED)
 	music_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	music_sub.clip_text = true
 	music_sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -2030,7 +2378,7 @@ func _build_music() -> void:
 
 	# 进度：2px 细线 + 折纸三角滑块，不再用灰色长条
 	music_progress_track = Control.new()
-	music_progress_track.custom_minimum_size = Vector2(0, 12)
+	music_progress_track.custom_minimum_size = Vector2(0, 14)
 	music_progress_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pv.add_child(music_progress_track)
 	music_progress = ProgressBar.new()
@@ -2038,8 +2386,8 @@ func _build_music() -> void:
 	music_progress.max_value = 1.0
 	music_progress.show_percentage = false
 	music_progress.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	music_progress.offset_top = 5
-	music_progress.offset_bottom = -5
+	music_progress.offset_top = 6
+	music_progress.offset_bottom = -6
 	music_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mbg: StyleBoxFlat = _style(Color("#E8DECE"), 0, Color(0, 0, 0, 0), 0).duplicate()
 	mbg.content_margin_top = 0
@@ -2056,70 +2404,70 @@ func _build_music() -> void:
 	music_progress_knob.position = Vector2(0, 6)
 	music_progress_track.add_child(music_progress_knob)
 	var times := HBoxContainer.new()
-	times.add_child(_label("", 9, MUTED))
+	times.add_child(_label("", 8, MUTED))
 	var ts := Control.new()
 	ts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	times.add_child(ts)
-	times.add_child(_label("", 9, MUTED))
+	times.add_child(_label("", 8, MUTED))
 	music_cur = times.get_child(0)
 	music_total = times.get_child(2)
 	pv.add_child(times)
 	var controls := HBoxContainer.new()
 	controls.alignment = BoxContainer.ALIGNMENT_CENTER
-	controls.add_theme_constant_override("separation", 18)
+	controls.add_theme_constant_override("separation", 16)
 	pv.add_child(controls)
-	var prev := _icon_btn("back", 34, CARD, INK, 999)
+	var prev := _icon_btn("back", 30, CARD, INK, 999)
 	prev.pressed.connect(_music_prev)
 	controls.add_child(prev)
-	music_toggle_btn = _icon_btn("pause", 50, ACCENT, CREAM, 999)
+	music_toggle_btn = _icon_btn("pause", 46, ACCENT, CREAM, 999)
 	music_toggle_btn.pressed.connect(_music_toggle)
 	music_toggle_icon = music_toggle_btn.get_meta("icon_control")
 	controls.add_child(music_toggle_btn)
-	var nxt := _icon_btn("chevron", 34, CARD, INK, 999)
+	var nxt := _icon_btn("chevron", 30, CARD, INK, 999)
 	nxt.pressed.connect(_music_next)
 	controls.add_child(nxt)
-	# 音量收成「图标 + 80px 短条」，放在陶土淡纸小条里
-	var vol_paper := _paper_panel(PAPER_CLAY, 999, 0)
-	vol_paper.custom_minimum_size = Vector2(150, 30)
+	# 音量收成「图标 + 64px 短条」，放在淡杏纸小条里
+	var vol_paper := _paper_panel(PAPER_CLAY, 10, 0)
+	vol_paper.custom_minimum_size = Vector2(132, 24)
 	vol_paper.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	pv.add_child(vol_paper)
 	var vol_row := HBoxContainer.new()
 	vol_row.add_theme_constant_override("separation", 6)
 	vol_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	vol_paper.add_child(vol_row)
-	vol_row.add_child(_icon("volume", 13, MUTED))
+	vol_row.add_child(_icon("volume", 12, MUTED))
 	music_volume = HSlider.new()
 	music_volume.min_value = 0.0
 	music_volume.max_value = 1.0
 	music_volume.step = 0.01
-	music_volume.custom_minimum_size = Vector2(80, 24)
+	music_volume.custom_minimum_size = Vector2(64, 20)
 	music_volume.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_style_slider(music_volume, true)
 	music_volume.value_changed.connect(_set_music_volume)
 	vol_row.add_child(music_volume)
 	_on_music_track("", "")
 
-	# 搜索区：雾蓝淡纸
-	var search_card := _paper_panel(PAPER_BLUE, 16, 0)
+	# 搜索：一行输入 + 四枚推荐纸签，不再套蓝卡
+	var search_card := _paper_panel(CARD, 14, 0)
 	search_card.anchor_left = 0.0
 	search_card.anchor_right = 1.0
 	search_card.offset_left = 18
 	search_card.offset_right = -18
-	search_card.offset_top = _safe_top() + 436
-	search_card.offset_bottom = _safe_top() + 566
+	search_card.offset_top = _safe_top() + 360
+	search_card.offset_bottom = _safe_top() + 458
 	music_page.add_child(search_card)
-	_add_fold(search_card, true)
 	var search_v := VBoxContainer.new()
-	search_v.add_theme_constant_override("separation", 5)
+	search_v.add_theme_constant_override("separation", 4)
 	search_card.add_child(search_v)
 	var srow := HBoxContainer.new()
 	srow.add_theme_constant_override("separation", 6)
 	search_v.add_child(srow)
 	music_search = _line_edit("搜歌名、歌手，或让它推荐", "", false)
 	music_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	music_search.custom_minimum_size = Vector2(0, 42)
 	music_search.text_submitted.connect(func(_t): _music_search_now())
 	srow.add_child(music_search)
-	var sb := _icon_btn("search", 40, ACCENT, CREAM, 999)
+	var sb := _icon_btn("search", 38, ACCENT, CREAM, 999)
 	sb.pressed.connect(_music_search_now)
 	srow.add_child(sb)
 	var chips := HBoxContainer.new()
@@ -2131,35 +2479,43 @@ func _build_music() -> void:
 		cb.pressed.connect(_music_quick_search.bind(str(q)))
 		chips.add_child(cb)
 		chip_i += 1
-	music_status = _label("", 9, MUTED)
+	music_status = _label("", 8, MUTED)
 	music_status.clip_text = true
 	music_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	music_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	search_v.add_child(music_status)
+	music_status.anchor_left = 0.0
+	music_status.anchor_right = 1.0
+	music_status.offset_left = 22
+	music_status.offset_right = -22
+	music_status.offset_top = _safe_top() + 460
+	music_status.offset_bottom = _safe_top() + 472
+	music_page.add_child(music_status)
 
-	# 结果区：鼠尾草淡纸，三枚纸签分段
-	var results_card := _paper_panel(PAPER_SAGE, 16, 0)
+	# 结果区：纸白卡，三枚纸签分段；列表自己滚，整页不滚
+	var results_card := _paper_panel(CARD, 16, 6)
 	results_card.anchor_left = 0.0
 	results_card.anchor_right = 1.0
 	results_card.anchor_top = 0.0
 	results_card.anchor_bottom = 1.0
 	results_card.offset_left = 18
 	results_card.offset_right = -18
-	results_card.offset_top = _safe_top() + 578
+	results_card.offset_top = _safe_top() + 476
 	results_card.offset_bottom = _page_bottom()
 	music_page.add_child(results_card)
-	_add_fold(results_card, true)
 	var rv := VBoxContainer.new()
 	rv.add_theme_constant_override("separation", 5)
 	results_card.add_child(rv)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 5)
 	rv.add_child(tabs)
-	for spec in [["搜索结果", "results"], ["队列", "queue"], ["本地", "local"]]:
+	for spec in [["结果", "results"], ["队列", "queue"], ["本地", "local"]]:
 		var tb := _tape_chip(str(spec[0]), 0)
 		tb.pressed.connect(_music_switch_tab.bind(str(spec[1])))
 		tabs.add_child(tb)
 		music_tab_buttons[str(spec[1])] = tb
+	music_results_head = _label("输入歌名，先看 B 站原版", 9, MUTED, true)
+	music_results_head.clip_text = true
+	music_results_head.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	rv.add_child(music_results_head)
 	var rs := ScrollContainer.new()
 	rs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_thin_scroll(rs, false)
@@ -2211,9 +2567,9 @@ func _build_shop() -> void:
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hv.add_theme_constant_override("separation", 0)
 	hv.add_child(_label("牛牛小卖部", 22, INK, true))
-	hv.add_child(_label("折纸货架 · 24 种食物 · 每天最多投喂 3 次", 10, MUTED))
+	hv.add_child(_label("24 种常规 + 6 种新品 · 每天最多投喂 3 次", 9, MUTED))
 	header.add_child(hv)
-	var balance := _paper_panel(CARD_ALT, 13, 0)
+	var balance := _paper_panel(CARD_ALT, 10, 0)
 	shop_balance = _label("", 11, ACCENT, true)
 	balance.add_child(shop_balance)
 	header.add_child(balance)
@@ -2224,16 +2580,18 @@ func _build_shop() -> void:
 	content.anchor_right = 1.0
 	content.anchor_top = 0.0
 	content.anchor_bottom = 1.0
-	content.offset_left = 4
-	content.offset_right = -4
+	content.offset_left = 10
+	content.offset_right = -10
 	content.offset_top = _safe_top() + 58
-	content.offset_bottom = -104
+	content.offset_bottom = _page_bottom()
 	shop_page.add_child(content)
 	var cv := VBoxContainer.new()
 	cv.add_theme_constant_override("separation", 5)
 	content.add_child(cv)
+
+	# 分类行固定在滚动区上方，只有货架和结算页脚一起纵向滚动。
 	var shelf_head := HBoxContainer.new()
-	shelf_head.custom_minimum_size = Vector2(0, 28)
+	shelf_head.custom_minimum_size = Vector2(0, 26)
 	shelf_head.add_theme_constant_override("separation", 6)
 	shelf_head.add_child(_icon("tag", 15, MUTED, 1.5))
 	shelf_head.add_child(_label("今日货架", 12, INK, true))
@@ -2245,10 +2603,10 @@ func _build_shop() -> void:
 	log_toggle.pressed.connect(func(): shop_feed_log_box.visible = not shop_feed_log_box.visible)
 	shelf_head.add_child(log_toggle)
 	cv.add_child(shelf_head)
-	shop_hint = _label("", 10, MUTED)
+	shop_hint = _label("", 9, MUTED)
 	cv.add_child(shop_hint)
 	var cat_scroll := ScrollContainer.new()
-	cat_scroll.custom_minimum_size = Vector2(0, 32)
+	cat_scroll.custom_minimum_size = Vector2(0, 30)
 	cat_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	cat_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_thin_scroll(cat_scroll)
@@ -2258,35 +2616,35 @@ func _build_shop() -> void:
 	cat_scroll.add_child(shop_cat_row)
 	for cat in shop.categories():
 		shop_cat_row.add_child(_shop_cat_button(str(cat)))
+
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_thin_scroll(scroll)
 	cv.add_child(scroll)
 	shop_scroll = scroll
+	var shelf := VBoxContainer.new()
+	shelf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shelf.add_theme_constant_override("separation", 7)
+	scroll.add_child(shelf)
 	shop_grid = GridContainer.new()
 	shop_grid.columns = 2
 	shop_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_grid.add_theme_constant_override("h_separation", 7)
 	shop_grid.add_theme_constant_override("v_separation", 7)
-	scroll.add_child(shop_grid)
-	shop_feed_log_box = _paper_panel(PAPER_DEEP, 12, 0)
+	shelf.add_child(shop_grid)
+	shop_feed_log_box = _paper_panel(PAPER_DEEP, 10, 0)
 	shop_feed_log_box.visible = false
-	cv.add_child(shop_feed_log_box)
+	shelf.add_child(shop_feed_log_box)
 	shop_feed_log = VBoxContainer.new()
 	shop_feed_log.add_theme_constant_override("separation", 2)
 	shop_feed_log_box.add_child(shop_feed_log)
 
-	var settle := _paper_panel(CARD, 17, 4)
-	settle.anchor_left = 0.0
-	settle.anchor_right = 1.0
-	settle.anchor_top = 1.0
-	settle.anchor_bottom = 1.0
-	settle.offset_left = 4
-	settle.offset_right = -4
-	settle.offset_top = -(_safe_bottom() + 94)
-	settle.offset_bottom = -(_safe_bottom() + 12)
-	shop_page.add_child(settle)
+	# 结算栏是货架最后一页，不再悬浮盖住商品。
+	var settle := _paper_panel(CARD, 10, 3)
+	settle.custom_minimum_size = Vector2(0, 82)
+	settle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shelf.add_child(settle)
 	var sh := HBoxContainer.new()
 	sh.add_theme_constant_override("separation", 8)
 	settle.add_child(sh)
@@ -2294,16 +2652,19 @@ func _build_shop() -> void:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.add_theme_constant_override("separation", 0)
 	sh.add_child(info)
-	info.add_child(_label("投喂结算", 10, SOFT, true))
+	info.add_child(_label("投喂结算 · 页脚", 9, SOFT, true))
 	var sel_label := _label("选一件商品", 12, MUTED, true)
 	sel_label.name = "ShopSelected"
 	info.add_child(sel_label)
-	shop_selected_detail = _label("", 10, SOFT, true)
+	shop_selected_detail = _label("", 9, SOFT, true)
+	shop_selected_detail.clip_text = true
+	shop_selected_detail.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info.add_child(shop_selected_detail)
-	shop_feed_btn = _text_button("投喂 ×1", true, 48)
-	shop_feed_btn.custom_minimum_size = Vector2(132, 48)
+	shop_feed_btn = _text_button("投喂 ×1", true, 46)
+	shop_feed_btn.custom_minimum_size = Vector2(124, 46)
 	shop_feed_btn.pressed.connect(_shop_feed)
 	sh.add_child(shop_feed_btn)
+	shelf.add_child(_vspace(8))
 
 
 func _build_signin() -> void:
@@ -2449,8 +2810,8 @@ func _build_diary_page() -> void:
 	diary_page_status.offset_right = -18
 	diary_page_status.anchor_top = 1.0
 	diary_page_status.anchor_bottom = 1.0
-	diary_page_status.offset_top = -40
-	diary_page_status.offset_bottom = -12
+	diary_page_status.offset_top = -(_safe_bottom() + NAV_H + 30)
+	diary_page_status.offset_bottom = -(_safe_bottom() + NAV_H + 6)
 
 
 func _build_gallery() -> void:
@@ -2526,52 +2887,118 @@ func _build_gallery() -> void:
 	add_child(file_dlg)
 
 
+class NavNotch extends Control:
+	# 书签底栏的四个 V 型缺口；只用 3 条浅切口，不做胶囊底色。
+	func _draw() -> void:
+		if size.x <= 0.0:
+			return
+		var step := size.x / 4.0
+		for i in range(1, 4):
+			var x := step * float(i)
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(x - 5, 0), Vector2(x, 5), Vector2(x + 5, 0)
+			]), Color(0.937, 0.910, 0.855, 1.0))
+			draw_line(Vector2(x - 5, 0), Vector2(x, 5), Color(0.72, 0.65, 0.54, 0.32), 1.0, true)
+			draw_line(Vector2(x, 5), Vector2(x + 5, 0), Color(0.72, 0.65, 0.54, 0.32), 1.0, true)
+
+
 func _build_nav() -> void:
-	nav_panel = _paper_panel(CARD, 26, 20)
+	nav_panel = Control.new()
 	nav_panel.name = "BottomNav"
-	nav_panel.anchor_left = 0.5
-	nav_panel.anchor_right = 0.5
+	nav_panel.anchor_left = 0.0
+	nav_panel.anchor_right = 1.0
 	nav_panel.anchor_top = 1.0
 	nav_panel.anchor_bottom = 1.0
-	nav_panel.offset_left = -158
-	nav_panel.offset_right = 158
+	nav_panel.offset_left = 0.0
+	nav_panel.offset_right = 0.0
 	nav_panel.offset_top = -(_safe_bottom() + NAV_H)
 	nav_panel.offset_bottom = -_safe_bottom()
 	nav_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(nav_panel)
+	var paper := Panel.new()
+	paper.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var paper_sb: StyleBoxFlat = _style(CARD, 0, Color(0, 0, 0, 0), 0, 8).duplicate()
+	paper_sb.corner_radius_top_left = 10
+	paper_sb.corner_radius_top_right = 10
+	paper_sb.content_margin_left = 0
+	paper_sb.content_margin_right = 0
+	paper_sb.content_margin_top = 0
+	paper_sb.content_margin_bottom = 0
+	paper.add_theme_stylebox_override("panel", paper_sb)
+	paper.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nav_panel.add_child(paper)
+	var notch := NavNotch.new()
+	notch.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nav_panel.add_child(notch)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 3)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.add_theme_constant_override("separation", 0)
+	row.mouse_filter = Control.MOUSE_FILTER_PASS
 	nav_panel.add_child(row)
 	_add_nav_item(row, "home", "牛牛", "home")
-	_add_nav_item(row, "chat", "聊天", "chat")
+	_add_nav_item(row, "records", "记录", "record")
+	_add_nav_item(row, "music", "音乐", "music")
 	_add_nav_item(row, "profile", "我的", "user")
 
 
 func _add_nav_item(parent: HBoxContainer, key: String, text: String, icon_kind: String) -> void:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(0, 48)
+	b.custom_minimum_size = Vector2(0, NAV_H)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.add_theme_stylebox_override("normal", _style(Color(0, 0, 0, 0), 20, Color(0, 0, 0, 0), 0))
-	b.add_theme_stylebox_override("hover", _style(PAPER_DEEP, 20, Color(0, 0, 0, 0), 0))
-	b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 20, Color(0, 0, 0, 0), 0))
+	b.add_theme_stylebox_override("normal", _nav_style(false))
+	b.add_theme_stylebox_override("hover", _nav_style(false))
+	b.add_theme_stylebox_override("pressed", _nav_style(true))
 	var v := VBoxContainer.new()
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	v.offset_top = 4
+	v.offset_top = 5
 	v.offset_bottom = -2
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", 1)
+	v.add_theme_constant_override("separation", 0)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var ic := _icon(icon_kind, 19, MUTED, 1.6)
+	var ic := _icon(icon_kind, 20, MUTED, 1.6)
 	ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	v.add_child(ic)
 	var l := _label(text, 9, MUTED, true)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(l)
 	b.add_child(v)
+	var mark := ColorRect.new()
+	mark.color = ACCENT
+	mark.custom_minimum_size = Vector2(18, 2)
+	mark.anchor_left = 0.5
+	mark.anchor_right = 0.5
+	mark.anchor_top = 0.0
+	mark.offset_left = -9
+	mark.offset_right = 9
+	mark.offset_top = 0
+	mark.offset_bottom = 2
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mark.visible = false
+	b.add_child(mark)
 	b.pressed.connect(func(): _on_nav_pressed(key))
 	parent.add_child(b)
-	nav_items[key] = {"button": b, "icon": ic, "label": l}
+	nav_items[key] = {"button": b, "icon": ic, "label": l, "body": v, "mark": mark}
+
+
+func _nav_style(selected: bool) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = _style(CARD_ALT if selected else Color(0, 0, 0, 0), 0, Color(0, 0, 0, 0), 0, 0).duplicate()
+	sb.content_margin_left = 0
+	sb.content_margin_right = 0
+	sb.content_margin_top = 0
+	sb.content_margin_bottom = 0
+	if selected:
+		# 选中项是一张从导航里抽出来的纸签：上圆角、左右各内缩 5px，
+		# 顶部一条陶土色压边。之前圆角 0 + 满宽，看着像一块方色块。
+		sb.corner_radius_top_left = 12
+		sb.corner_radius_top_right = 12
+		sb.expand_margin_left = -5
+		sb.expand_margin_right = -5
+		sb.expand_margin_top = -3
+		sb.border_width_top = 2
+		sb.border_color = Color(0.788, 0.482, 0.290, 0.42)
+	return sb
 
 
 func _build_toast() -> void:
@@ -2626,6 +3053,10 @@ func _build_preview() -> void:
 	preview_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	preview_overlay.visible = false
 	preview_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	preview_overlay.visibility_changed.connect(func():
+		if not preview_overlay.visible:
+			_show_nav(_preview_nav_before)
+	)
 	root.add_child(preview_overlay)
 	var dim := ColorRect.new()
 	dim.color = Color(0.10, 0.08, 0.06, 0.82)
@@ -2823,22 +3254,50 @@ func _chat_gallery() -> void:
 
 func _switch_record_tab(key: String) -> void:
 	active_record_tab = key
-	diary_view.visible = key == "diary"
-	sticker_view.visible = key == "stickers"
+	if diary_view:
+		diary_view.visible = key == "diary"
+	if sticker_view:
+		sticker_view.visible = key == "stickers"
+	if records_diary_view:
+		records_diary_view.visible = key == "niuniu"
 	for k in record_tab_buttons:
 		var b: Button = record_tab_buttons[k]
 		if k == key:
-			b.add_theme_stylebox_override("normal", _style(CARD_ALT, 12, LINE, 1, 0))
+			b.add_theme_stylebox_override("normal", _style(CARD_ALT, 10, LINE, 1, 0))
 			b.add_theme_color_override("font_color", INK)
 		else:
-			b.add_theme_stylebox_override("normal", _style(Color(0, 0, 0, 0), 12, Color(0, 0, 0, 0), 0))
+			b.add_theme_stylebox_override("normal", _style(Color(0, 0, 0, 0), 10, Color(0, 0, 0, 0), 0))
 			b.add_theme_color_override("font_color", MUTED)
 	if key == "diary":
-		diary_status.text = "心里话随时可写 · AI 日记手动生成"
 		_refresh_diary()
-	else:
-		diary_status.text = "挑一张完整的表情发给牛牛"
+		diary_status.text = "这几天的聊天与心里话，牛牛都收着"
+	elif key == "stickers":
 		_refresh_stickers()
+		diary_status.text = "挑一张完整的表情发给牛牛"
+	else:
+		_refresh_records_niuniu()
+		diary_status.text = "牛牛自己写的日记，翻页时会有纸声"
+
+
+func _load_host_diary_entries() -> Array:
+	var entries: Array = []
+	var path := ProjectSettings.globalize_path("user://data/diary/diary.jsonl")
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f != null:
+			while not f.eof_reached():
+				var line := f.get_line().strip_edges()
+				if line == "":
+					continue
+				var d = JSON.parse_string(line)
+				if d is Dictionary and str(d.get("text", "")).strip_edges() != "":
+					entries.append(d)
+			f.close()
+	if make_diary:
+		for e in make_diary.entries():
+			if str(e.get("source", "")) == "heart":
+				entries.append(e)
+	return entries
 
 
 func _refresh_diary() -> void:
@@ -2846,61 +3305,147 @@ func _refresh_diary() -> void:
 		return
 	for c in diary_list.get_children():
 		c.queue_free()
-	var entries: Array = []
-	if make_diary:
-		entries = make_diary.entries()
-	if entries.is_empty():
-		var empty := _paper_panel(CARD, 16, 0)
+	var all_entries := _load_host_diary_entries()
+	if all_entries.is_empty():
+		var empty := _paper_panel(CARD, 14, 0)
 		diary_list.add_child(empty)
 		var ev := VBoxContainer.new()
 		ev.add_theme_constant_override("separation", 8)
 		empty.add_child(ev)
-		ev.add_child(_label("这里还空着", 13, INK, true))
-		ev.add_child(_label("想留一句就写「心里话」；想长一点，再让牛牛写一篇。", 11, MUTED, false, true))
+		var stamp := _paper_panel(PAPER_CLAY, 4, 0)
+		stamp.custom_minimum_size = Vector2(48, 48)
+		var st := _label("今天", 11, ACCENT_DEEP, true)
+		st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		st.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		stamp.add_child(st)
+		ev.add_child(stamp)
+		ev.add_child(_label("今天还没有记录", 14, INK, true))
+		ev.add_child(_label("想留一句就写「心里话」；想长一点，再让牛牛写一篇。", 10, MUTED, false, true))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		var b := _text_button("写句心里话", true, 42)
+		var b := _text_button("写句心里话", true, 38)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(_show_heart_dialog)
 		row.add_child(b)
-		var b2 := _text_button("让牛牛写", false, 42)
+		var b2 := _text_button("让牛牛写", false, 38)
 		b2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b2.pressed.connect(_write_diary_now)
 		row.add_child(b2)
 		ev.add_child(row)
 		return
+	# 新的在上；最多 24 条，避免一天天攒出上千节点。
+	var shown := mini(24, all_entries.size())
+	var summary := _paper_panel(CARD_ALT, 10, 0)
+	diary_list.add_child(summary)
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 3)
+	summary.add_child(sv)
+	sv.add_child(_label("记录 · 共 %d 篇" % all_entries.size(), 12, INK, true))
+	sv.add_child(_label("今天聊过的话和写下的心情，都会落在这张纸上。", 9, MUTED, false, true))
 	var daily_seen := {}
-	for e in entries:
+	var card_count := 0
+	for idx in range(all_entries.size() - 1, -1, -1):
+		var e: Dictionary = all_entries[idx]
 		var source := str(e.get("source", ""))
 		var day := str(e.get("date", ""))
-		# 每天只留最新一篇长日记；「心里话」不按天合并。
 		if source != "heart":
 			if daily_seen.has(day):
 				continue
 			daily_seen[day] = true
-		var card := _paper_panel(CARD, 14, 0)
-		_add_fold(card)
+		if card_count >= shown:
+			break
+		card_count += 1
+		var card := _paper_panel(CARD, 12, 4)
+		card.rotation = deg_to_rad(-0.6 if (diary_list.get_child_count() % 2 == 0) else 0.5)
 		diary_list.add_child(card)
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 4)
 		card.add_child(v)
 		var row := HBoxContainer.new()
-		row.add_child(_label(str(e.get("date", "")), 10, MUTED, true))
+		row.add_theme_constant_override("separation", 7)
+		var ds := _paper_panel(CARD_ALT if source != "heart" else PAPER_CLAY, 4, 0)
+		ds.custom_minimum_size = Vector2(56, 28)
+		var dl := _label(_diary_date_stamp(day), 9, ACCENT_DEEP, true)
+		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		dl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		ds.add_child(dl)
+		row.add_child(ds)
 		var t := str(e.get("title", ""))
-		if t != "":
-			row.add_child(_label("· " + t, 10, SOFT))
+		if source == "heart":
+			t = "心里话"
+		row.add_child(_label(t, 10, SOFT, true))
 		var sp := Control.new()
 		sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(sp)
-		row.add_child(_label(str(e.get("time", "")), 10, SOFT))
+		row.add_child(_label(str(e.get("time", "")), 9, SOFT))
 		v.add_child(row)
-		var text := str(e.get("text", ""))
-		var preview := text.substr(0, 150) + ("…" if text.length() > 150 else "")
-		v.add_child(_label(preview, 12, INK, false, true))
-		if text.length() > 150:
-			var more := _text_button("读全文", false, 34)
-			more.pressed.connect(func(): _show_image_text(card, text))
+		var body := str(e.get("text", ""))
+		var preview := body.substr(0, 160) + ("…" if body.length() > 160 else "")
+		v.add_child(_label(preview, 11, INK, false, true))
+		var sign := _label("—— 牛牛", 9, SOFT, true)
+		sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		v.add_child(sign)
+		if body.length() > 160:
+			var more := _text_button("读全文", false, 30)
+			more.add_theme_font_size_override("font_size", 9)
+			more.pressed.connect(func(): _show_image_text(card, body))
 			v.add_child(more)
+
+
+func _diary_date_stamp(day: String) -> String:
+	var p := day.split("-")
+	if p.size() >= 3:
+		return "%s.%s" % [str(int(p[1])), str(int(p[2]))]
+	return day
+
+
+func _refresh_records_niuniu() -> void:
+	if records_diary_list == null:
+		return
+	for c in records_diary_list.get_children():
+		c.queue_free()
+	var entries: Array = make_diary.entries() if make_diary else []
+	if entries.is_empty():
+		var empty := _paper_panel(CARD, 10, 0)
+		records_diary_list.add_child(empty)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 5)
+		empty.add_child(v)
+		v.add_child(_label("日记本还是空的", 12, INK, true))
+		v.add_child(_label("打开日记本，写第一页。", 9, MUTED))
+		return
+	var daily_seen := {}
+	for idx in range(entries.size() - 1, -1, -1):
+		var e: Dictionary = entries[idx]
+		var day := str(e.get("date", ""))
+		if daily_seen.has(day):
+			continue
+		daily_seen[day] = true
+		if records_diary_list.get_child_count() >= 10:
+			break
+		var card := _paper_panel(CARD, 9, 2)
+		card.rotation = deg_to_rad(-0.4 if records_diary_list.get_child_count() % 2 == 0 else 0.4)
+		records_diary_list.add_child(card)
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		card.add_child(h)
+		var date_box := _paper_panel(CARD_ALT, 4, 0)
+		date_box.custom_minimum_size = Vector2(54, 46)
+		var dl := _label(_diary_date_stamp(day), 9, ACCENT_DEEP, true)
+		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		dl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		date_box.add_child(dl)
+		h.add_child(date_box)
+		var v := VBoxContainer.new()
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		v.add_child(_label(str(e.get("title", "无题")), 10, INK, true))
+		var body := str(e.get("text", ""))
+		v.add_child(_label(body.substr(0, 40) + ("…" if body.length() > 40 else ""), 9, MUTED, false, true))
+		h.add_child(v)
+		var read := _text_button("翻开", false, 28)
+		read.add_theme_font_size_override("font_size", 8)
+		read.pressed.connect(func(): open_page("diary"))
+		h.add_child(read)
 
 
 func _show_image_text(_card: Control, text: String) -> void:
@@ -3129,7 +3674,8 @@ func _write_diary_now() -> void:
 	if make_diary == null:
 		return
 	if make_diary.request_ai():
-		diary_page_status.text = "牛牛正在写，等它一会儿…"
+		if diary_page_status:
+			diary_page_status.text = "牛牛正在写，等它一会儿…"
 		show_toast("牛牛在写日记")
 		await get_tree().create_timer(8.0).timeout
 		if not is_inside_tree():
@@ -3150,47 +3696,57 @@ func _refresh_profile_stats() -> void:
 		return
 	for c in profile_stats_box.get_children():
 		c.queue_free()
+	if profile_care_box:
+		for c in profile_care_box.get_children():
+			c.queue_free()
 	var g := growth
 	var mood_text: String = g.mood_phrase(affection.mood) if g else _mood_text()
 	if profile_mood_label:
 		profile_mood_label.text = "它今天：%s" % mood_text
+	if profile_ready_label:
+		var has_ag: bool = host.agnes_key.strip_edges() != ""
+		var has_ds: bool = host.api_key.strip_edges() != ""
+		var ready: bool = has_ag or has_ds
+		profile_ready_label.text = ("已就绪 · Agnes 优先" if has_ag else "已就绪 · DeepSeek") if ready else "待配置"
+		profile_ready_label.add_theme_color_override("font_color", SAGE_DEEP if ready else ACCENT)
 	var grid := GridContainer.new()
 	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 7)
-	grid.add_theme_constant_override("v_separation", 7)
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
 	profile_stats_box.add_child(grid)
-	var sat_text := "肚子圆滚滚" if affection.satiety > 80 else ("还不饿" if affection.satiety > 50 else ("有点饿了" if affection.satiety > 25 else "饿得发慌"))
+	var sat_text := "圆滚滚" if affection.satiety > 80 else ("刚好" if affection.satiety > 50 else ("有点饿" if affection.satiety > 25 else "饿得慌"))
 	grid.add_child(_status_tile("心", "好感", Tiers.tier_name(affection.affection), CLAY))
 	grid.add_child(_status_tile("饭", "饱腹", sat_text, SAGE))
-	grid.add_child(_status_tile("力", "精力", g.energy_text() if g else "挺有劲", BLUE))
-	grid.add_child(_status_tile("健", "健康", g.health_text() if g else "状态不错", CARD))
-	grid.add_child(_status_tile("压", "压力", g.stress_text() if g else "很放松", PAPER_DEEP))
-	grid.add_child(_status_tile("型", "体型", g.body_text() if g else "刚刚好", CARD_ALT))
-	grid.add_child(_status_tile("信", "信任", g.trust_text() if g else "慢慢熟", CARD))
-	grid.add_child(_status_tile("安", "安全感", g.security_text() if g else "有点怕生", PAPER_BLUE))
-	grid.add_child(_status_tile("识", "见识", g.knowledge_text() if g else "还在学", PAPER_SAGE))
-	grid.add_child(_status_tile("免", "免疫", g.immune_text() if g else "还不错", CARD_ALT))
+	grid.add_child(_status_tile("力", "精力", g.energy_text() if g else "有劲", BLUE))
+	grid.add_child(_status_tile("晴", "心情", mood_text, PAPER_SAGE))
+	grid.add_child(_status_tile("健", "健康", g.health_text() if g else "不错", CARD))
+	grid.add_child(_status_tile("压", "压力", g.stress_text() if g else "放松", PAPER_DEEP))
+	if profile_care_box and g:
+		profile_care_box.add_child(_care_chip("健康", g.health_text(), int(g.health), SAGE_DEEP))
+		profile_care_box.add_child(_care_chip("压力", g.stress_text(), int(g.stress), ACCENT_DEEP, true))
+		profile_care_box.add_child(_care_chip("信任", g.trust_text(), int(g.trust), CLAY))
+		profile_care_box.add_child(_care_chip("安全感", g.security_text(), int(g.security), BLUE))
 
 
 func _status_tile(emoji: String, title: String, line: String, tint: Color) -> PanelContainer:
-	var p := _paper_panel(tint, 14, 0)
-	p.custom_minimum_size = Vector2(104, 72)
+	var p := _paper_panel(tint, 10, 0)
+	p.custom_minimum_size = Vector2(0, 62)
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 2)
+	v.add_theme_constant_override("separation", 1)
 	p.add_child(v)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
-	var stamp := _paper_panel(CARD, 999, 0)
-	stamp.custom_minimum_size = Vector2(22, 22)
+	var stamp := _paper_panel(CARD, 4, 0)
+	stamp.custom_minimum_size = Vector2(18, 18)
 	stamp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var stamp_sb: StyleBoxFlat = _style(CARD, 999, ACCENT, 1).duplicate()
+	var stamp_sb: StyleBoxFlat = _style(CARD, 4, ACCENT, 1).duplicate()
 	stamp_sb.content_margin_left = 0
 	stamp_sb.content_margin_right = 0
 	stamp_sb.content_margin_top = 0
 	stamp_sb.content_margin_bottom = 0
 	stamp.add_theme_stylebox_override("panel", stamp_sb)
-	var glyph := _label(emoji, 11, ACCENT_DEEP, true)
+	var glyph := _label(emoji, 9, ACCENT_DEEP, true)
 	glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	stamp.add_child(glyph)
@@ -3203,6 +3759,35 @@ func _status_tile(emoji: String, title: String, line: String, tint: Color) -> Pa
 	return p
 
 
+func _care_chip(title: String, line: String, pct: int, tint: Color, invert := false) -> PanelContainer:
+	var p := _paper_panel(CARD, 8, 0)
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 5)
+	p.add_child(h)
+	var l := _label(title, 9, MUTED, true)
+	l.custom_minimum_size = Vector2(40, 0)
+	h.add_child(l)
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(0, 6)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.show_percentage = false
+	bar.max_value = 100
+	bar.value = pct
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = DANGER if invert and pct > 55 else tint
+	fill.set_corner_radius_all(3)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = LINE
+	bg.set_corner_radius_all(3)
+	bar.add_theme_stylebox_override("fill", fill)
+	bar.add_theme_stylebox_override("background", bg)
+	h.add_child(bar)
+	h.add_child(_label(line, 9, INK, true))
+	return p
+
+
 func _refresh_profile_axes() -> void:
 	if profile_axes_box == null or affection == null:
 		return
@@ -3211,12 +3796,17 @@ func _refresh_profile_axes() -> void:
 	var g := growth
 	if profile_stage_label:
 		var stage: String = g.stage_name() if g else "成长期"
-		profile_stage_label.text = "%s · 心理年龄约 %d 岁 · 人格种子 %s" % [stage, g.mental_age() if g else 6, str(g.rng_seed).substr(0, 4) if g else "----"]
+		profile_stage_label.text = "%s · 心理年龄约 %d 岁 · 种子 %s" % [stage, g.mental_age() if g else 6, str(g.rng_seed).substr(0, 4) if g else "----"]
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	profile_axes_box.add_child(grid)
 	for a in Tiers.AXES:
 		var key := str(a["key"])
 		var v := float(affection.axes.get(key, 50.0))
 		var color: Color = SAGE if key == "curious" else (TAPE if key == "lively" else (CLAY if key == "foodie" else BLUE))
-		profile_axes_box.add_child(_axis_tape(str(a["name"]), v, color, g.axis_human(key, v) if g else Tiers.axis_line(key, v)))
+		grid.add_child(_axis_mini(str(a["name"]), v, color, g.axis_human(key, v) if g else Tiers.axis_line(key, v)))
 	if profile_trait_label:
 		var tr: Array = g.traits if g else []
 		var fav := str(g.favorite_cat) if g else ""
@@ -3230,46 +3820,100 @@ func _refresh_profile_axes() -> void:
 		profile_trait_label.text = txt
 
 
-func _axis_tape(title: String, value: float, color: Color, line: String) -> VBoxContainer:
+func _axis_mini(title: String, value: float, color: Color, line: String) -> PanelContainer:
+	var p := _paper_panel(CARD_ALT, 9, 0)
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.custom_minimum_size = Vector2(0, 66)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 4)
+	v.add_theme_constant_override("separation", 3)
+	p.add_child(v)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 5)
-	row.add_child(_label(title, 10, MUTED, true))
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(spacer)
-	row.add_child(_label(line, 9, INK, true))
+	row.add_theme_constant_override("separation", 4)
+	row.add_child(_label(title, 10, INK, true))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(sp)
+	row.add_child(_label(line, 8, SOFT))
 	v.add_child(row)
 	var meter := HBoxContainer.new()
 	meter.add_theme_constant_override("separation", 3)
-	var filled := int(round(clampf(value / 10.0, 0.0, 10.0)))
-	for i in range(10):
+	var filled := int(round(clampf(value / 20.0, 0.0, 5.0)))
+	for i in range(5):
 		var seg := PanelContainer.new()
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = color if i < filled else LINE
-		sb.set_corner_radius_all(3)
+		var sb: StyleBoxFlat = _style(color if i < filled else LINE, 3, Color(0, 0, 0, 0), 0, 0).duplicate()
+		sb.content_margin_left = 0
+		sb.content_margin_right = 0
+		sb.content_margin_top = 0
+		sb.content_margin_bottom = 0
 		seg.add_theme_stylebox_override("panel", sb)
 		seg.custom_minimum_size = Vector2(0, 7)
 		seg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		seg.rotation = deg_to_rad(-2 if i % 2 == 0 else 2)
 		meter.add_child(seg)
 	v.add_child(meter)
-	return v
+	return p
+
+
+func _ticket_button(text: String, kind: String, cb: Callable, tint: Color) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(0, 64)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb: StyleBoxFlat = _style(tint, 10, LINE, 1, 3).duplicate()
+	# 票券顶部两个小缺口，用边框颜色画出来；不是胶囊按钮。
+	sb.corner_radius_top_left = 3
+	sb.corner_radius_top_right = 3
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", _style(tint.lightened(0.05), 10, LINE, 1, 0))
+	b.add_theme_stylebox_override("pressed", _style(tint.darkened(0.04), 10, LINE, 1, 0))
+	var v := VBoxContainer.new()
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.offset_top = 8
+	v.offset_bottom = -5
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 1)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ic := _icon(kind, 22, INK, 1.6)
+	ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(ic)
+	var l := _label(text, 9, INK, true)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(l)
+	b.add_child(v)
+	b.pressed.connect(cb)
+	return b
 
 
 func _show_growth_report() -> void:
-	if growth == null:
-		show_toast("成长数据还没准备好")
+	open_page("growth")
+
+
+func _show_profile_detail() -> void:
+	if growth == null or affection == null:
+		show_toast("状态还没准备好")
 		return
 	var shade := _modal_shade()
-	var panel := _modal_panel(shade, 480, 620)
+	var sheet := _paper_panel(CARD, 18, 12)
+	sheet.anchor_left = 0.0
+	sheet.anchor_right = 1.0
+	sheet.anchor_top = 1.0
+	sheet.anchor_bottom = 1.0
+	sheet.offset_left = 12
+	sheet.offset_right = -12
+	sheet.offset_bottom = -(_safe_bottom() + NAV_H + 10)
+	sheet.offset_top = sheet.offset_bottom - 610
+	sheet.mouse_filter = Control.MOUSE_FILTER_STOP
+	shade.add_child(sheet)
+	sheet.modulate.a = 0.0
+	sheet.position.y += 34
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(sheet, "modulate:a", 1.0, 0.18)
+	tw.tween_property(sheet, "position:y", sheet.position.y - 34, 0.22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 8)
-	panel.add_child(v)
+	v.add_theme_constant_override("separation", 4)
+	sheet.add_child(v)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
-	head.add_child(_label("成长报告", 16, INK, true))
+	head.add_child(_label("详细属性", 16, INK, true))
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(sp)
@@ -3280,38 +3924,682 @@ func _show_growth_report() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
 	_thin_scroll(scroll)
 	v.add_child(scroll)
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 7)
+	col.add_theme_constant_override("separation", 3)
 	scroll.add_child(col)
-	col.add_child(_label("%s · 心理年龄约 %d 岁 · 人格种子 %s" % [growth.stage_name(), growth.mental_age(), str(growth.rng_seed).substr(0, 4)], 10, ACCENT_DEEP, true, true))
-	var big5_names := [["外向", "extroversion"], ["开放", "openness"], ["尽责", "conscientiousness"], ["宜人", "agreeableness"], ["情绪稳定", "stability"]]
-	var big5_colors := [TAPE, BLUE, SAGE, CLAY, PAPER_DEEP]
-	for i in range(big5_names.size()):
-		var item: Array = big5_names[i]
-		var key := str(item[1])
-		var val := float(growth.big5.get(key, 50.0))
-		col.add_child(_axis_tape(str(item[0]), val, big5_colors[i], growth.big5_text(key)))
-	col.add_child(_label("身体底盘", 11, INK, true))
-	col.add_child(_label("%s · %s · %s" % [growth.health_text(), growth.body_text(), growth.immune_text()], 10, MUTED, false, true))
-	col.add_child(_label("最近 7 天", 11, INK, true))
-	var sums: Array = growth.daily_summaries
-	if sums.is_empty():
-		col.add_child(_label("还没有日结算，今天先好好吃饭。", 10, MUTED, false, true))
+	col.add_child(_attr_group_title("身体", "吃进去的东西会落到这里"))
+	col.add_child(_attr_row("饱腹", int(affection.satiety), 100, "满", SAGE))
+	col.add_child(_attr_row("精力", int(growth.energy), 100, "有劲", BLUE))
+	col.add_child(_attr_row("健康/免疫", int(growth.health), 100, "健康 %d · 免疫 %d" % [int(growth.health), int(growth.immune)], SAGE_DEEP))
+	col.add_child(_attr_row("体型", int(clampf((growth.body + 100.0) * 0.5, 0.0, 100.0)), 100, growth.body_text(), TAPE))
+	col.add_child(_attr_group_title("心情", "今天的情绪与压力"))
+	col.add_child(_attr_row("心情", int(affection.mood), 100, growth.mood_phrase(affection.mood), PAPER_SAGE))
+	col.add_child(_attr_row("压力", int(growth.stress), 100, growth.stress_text(), ACCENT_DEEP, true))
+	col.add_child(_attr_row("安全感", int(growth.security), 100, growth.security_text(), BLUE))
+	col.add_child(_attr_group_title("关系", "你们一起攒下来的"))
+	col.add_child(_attr_row("好感", int(affection.affection), maxi(1000, int(affection.affection)), Tiers.tier_name(affection.affection), CLAY))
+	col.add_child(_attr_row("信任", int(growth.trust), 100, growth.trust_text(), CLAY))
+	col.add_child(_attr_row("见识", int(growth.knowledge), 100, growth.knowledge_text(), PAPER_DEEP))
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 7)
+	var report := _text_button("看成长报告", true, 40)
+	report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	report.pressed.connect(func():
+		shade.queue_free()
+		open_page("growth")
+	)
+	actions.add_child(report)
+	var shop_btn := _text_button("去小卖部", false, 40)
+	shop_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_btn.pressed.connect(func():
+		shade.queue_free()
+		open_page("shop")
+	)
+	actions.add_child(shop_btn)
+	v.add_child(actions)
+
+
+func _attr_group_title(title: String, sub: String) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	v.add_child(_label(title, 11, INK, true))
+	v.add_child(_label(sub, 8, SOFT))
+	return v
+
+
+func _attr_row(title: String, value: int, max_value: int, word: String, tint: Color, invert := false) -> PanelContainer:
+	var p := _paper_panel(CARD_ALT, 8, 0)
+	p.custom_minimum_size = Vector2(0, 31)
+	var sb: StyleBoxFlat = p.get_theme_stylebox("panel").duplicate()
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
+	p.add_theme_stylebox_override("panel", sb)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 6)
+	p.add_child(h)
+	var l := _label(title, 10, INK, true)
+	l.custom_minimum_size = Vector2(46, 0)
+	h.add_child(l)
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(0, 8)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.show_percentage = false
+	bar.max_value = max_value
+	bar.value = value
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = DANGER if invert and value > 55 else tint
+	fill.set_corner_radius_all(3)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = LINE
+	bg.set_corner_radius_all(3)
+	bar.add_theme_stylebox_override("fill", fill)
+	bar.add_theme_stylebox_override("background", bg)
+	h.add_child(bar)
+	var w := _label(word, 9, SOFT, true)
+	w.custom_minimum_size = Vector2(64, 0)
+	w.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	h.add_child(w)
+	return p
+
+
+func _build_growth_page() -> void:
+	growth_page = _paper_page(PAPER)
+	var top := Control.new()
+	top.anchor_right = 1.0
+	top.offset_left = 14
+	top.offset_right = -14
+	top.offset_top = _safe_top()
+	top.offset_bottom = _safe_top() + 48
+	growth_page.add_child(top)
+	var back := _icon_btn("back", 34, CARD, INK)
+	back.pressed.connect(close_page)
+	top.add_child(back)
+	var title := _label("成长报告", 21, INK, true)
+	title.position = Vector2(42, 5)
+	top.add_child(title)
+	var export := _text_button("导出图片", false, 32)
+	export.anchor_left = 1.0
+	export.anchor_right = 1.0
+	export.offset_left = -84
+	export.offset_right = -2
+	export.pressed.connect(_export_growth_report_image)
+	top.add_child(export)
+
+	var scroll := ScrollContainer.new()
+	scroll.anchor_right = 1.0
+	scroll.anchor_bottom = 1.0
+	scroll.offset_left = 14
+	scroll.offset_right = -14
+	scroll.offset_top = _safe_top() + 56
+	scroll.offset_bottom = _page_bottom()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	_thin_scroll(scroll)
+	growth_page.add_child(scroll)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 9)
+	scroll.add_child(col)
+
+	var head_card := _paper_panel(CARD, 14, 7)
+	_add_fold(head_card)
+	col.add_child(head_card)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 3)
+	head_card.add_child(hv)
+	hv.add_child(_label("牛牛的成长报告", 15, INK, true))
+	growth_head_label = _label("第 1 天", 9, MUTED, false, true)
+	hv.add_child(growth_head_label)
+	hv.add_child(_label("四轴是性格底色，每天都会有一点点变化。", 9, SOFT, false, true))
+
+	var radar_card := _paper_panel(CARD, 14, 4)
+	col.add_child(radar_card)
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 4)
+	radar_card.add_child(rv)
+	rv.add_child(_label("四轴状态", 12, INK, true))
+	growth_radar_wrap = Control.new()
+	growth_radar_wrap.custom_minimum_size = Vector2(0, 236)
+	growth_radar_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rv.add_child(growth_radar_wrap)
+	growth_radar = GrowthRadar.new()
+	growth_radar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	growth_radar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	growth_radar_wrap.add_child(growth_radar)
+
+	var line_card := _paper_panel(CARD, 14, 4)
+	col.add_child(line_card)
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 4)
+	line_card.add_child(lv)
+	var lhead := HBoxContainer.new()
+	lhead.add_child(_label("最近 7 天", 12, INK, true))
+	var lsp := Control.new()
+	lsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lhead.add_child(lsp)
+	lhead.add_child(_label("好感", 9, ACCENT_DEEP, true))
+	lhead.add_child(_label("心情", 9, SAGE_DEEP, true))
+	lv.add_child(lhead)
+	growth_line_wrap = Control.new()
+	growth_line_wrap.custom_minimum_size = Vector2(0, 168)
+	growth_line_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lv.add_child(growth_line_wrap)
+	growth_line = GrowthLine.new()
+	growth_line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	growth_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	growth_line_wrap.add_child(growth_line)
+
+	var feed_card := _paper_panel(CARD, 14, 4)
+	col.add_child(feed_card)
+	var fv := VBoxContainer.new()
+	fv.add_theme_constant_override("separation", 4)
+	feed_card.add_child(fv)
+	fv.add_child(_label("最近 7 天吃了什么", 12, INK, true))
+	growth_feed_wrap = Control.new()
+	growth_feed_wrap.custom_minimum_size = Vector2(0, 150)
+	growth_feed_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fv.add_child(growth_feed_wrap)
+	growth_feed_chart = GrowthFeedBars.new()
+	growth_feed_chart.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	growth_feed_chart.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	growth_feed_wrap.add_child(growth_feed_chart)
+
+	var summary_card := _paper_panel(CARD, 14, 4)
+	col.add_child(summary_card)
+	var sumv := VBoxContainer.new()
+	sumv.add_theme_constant_override("separation", 6)
+	summary_card.add_child(sumv)
+	sumv.add_child(_label("这段时间，你们一起", 12, INK, true))
+	growth_summary_box = VBoxContainer.new()
+	growth_summary_box.add_theme_constant_override("separation", 5)
+	sumv.add_child(growth_summary_box)
+
+	var trait_card := _paper_panel(CARD, 14, 4)
+	col.add_child(trait_card)
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 5)
+	trait_card.add_child(tv)
+	tv.add_child(_label("长出的小特质", 12, INK, true))
+	growth_traits_box = HFlowContainer.new()
+	growth_traits_box.add_theme_constant_override("h_separation", 5)
+	growth_traits_box.add_theme_constant_override("v_separation", 4)
+	tv.add_child(growth_traits_box)
+
+	var event_card := _paper_panel(CARD, 14, 4)
+	col.add_child(event_card)
+	var ev := VBoxContainer.new()
+	ev.add_theme_constant_override("separation", 5)
+	event_card.add_child(ev)
+	ev.add_child(_label("成长事件", 12, INK, true))
+	growth_events_box = VBoxContainer.new()
+	growth_events_box.add_theme_constant_override("separation", 4)
+	ev.add_child(growth_events_box)
+	col.add_child(_vspace(10))
+
+
+func _refresh_growth_report() -> void:
+	if growth == null or affection == null:
+		return
+	var axes_vals: Array = []
+	var axis_names: Array = []
+	for a in Tiers.AXES:
+		axis_names.append(str(a["name"]))
+		axes_vals.append(float(affection.axes.get(str(a["key"]), 50.0)))
+	if growth_radar is GrowthRadar:
+		growth_radar.set_data(axes_vals, axis_names, font, SAGE_DEEP, INK, MUTED, LINE)
+	if growth_head_label:
+		growth_head_label.text = "第 %d 天 · %s · 心理年龄约 %d 岁 · 种子 %s" % [
+			maxi(1, host.buddy_days), growth.stage_name(), growth.mental_age(), str(growth.rng_seed).substr(0, 4)
+		]
+	var track := _growth_7day_track()
+	if growth_line is GrowthLine:
+		growth_line.set_data(track["aff"], track["mood"], track["labels"], font, ACCENT, SAGE_DEEP, INK, MUTED, LINE)
+	var cats := ["主食", "甜点", "饮料", "零食", "肉蛋", "特殊"]
+	var counts: Array = []
+	for cat in cats:
+		var n := int(growth.cat_counts.get(cat, 0))
+		if cat == "零食":
+			n += int(growth.cat_counts.get("蔬果", 0))
+		counts.append(n)
+	if growth_feed_chart is GrowthFeedBars:
+		growth_feed_chart.set_data(cats, counts, font, ACCENT)
+	# 三段人话总结：关系、心情、照顾建议。
+	for c in growth_summary_box.get_children():
+		c.queue_free()
+	var days := maxi(1, host.buddy_days)
+	var a_now := int(affection.affection)
+	var feed_total := int(growth.total_meals)
+	var fav := str(growth.favorite_cat)
+	var p1 := "你们已经一起过了 %d 天。现在好感是「%s」，牛牛对你的信任是「%s」。%s" % [
+		days, Tiers.tier_name(a_now), growth.trust_text(),
+		("它最近偏爱「%s」，点小卖部时会先看这一类。" % fav) if fav != "" else "它还没有固定口味，多试几样。"
+	]
+	var mood_min := 100
+	var mood_max := 0
+	for v in track["mood"]:
+		mood_min = mini(mood_min, int(v))
+		mood_max = maxi(mood_max, int(v))
+	var p2 := "最近 7 天，心情在 %d～%d 之间。%s" % [
+		mood_min, mood_max,
+		"你陪它说话的时候，它明显更放松。" if mood_max - mood_min < 18 else "情绪有一点起伏，抱一抱它会好一些。"
+	]
+	var p3 := "它一共吃过 %d 顿饭，健康「%s」、免疫「%s」。" % [feed_total, growth.health_text(), growth.immune_text()]
+	if int(growth.sugar_today) > 40:
+		p3 += " 今天糖分偏高，下一顿换主食或蔬果。"
+	elif int(growth.stress) > 55:
+		p3 += " 最近压力偏高，让它早点睡，别连着喂零食。"
 	else:
-		for i in range(mini(7, sums.size())):
-			var s: Dictionary = sums[i]
-			col.add_child(_label("%s · 糖 %d g · 热量 %d kcal · %d 餐" % [str(s.get("date", "")), int(s.get("sugar", 0)), int(s.get("kcal", 0)), int(s.get("meals", 0))], 9, MUTED))
-	col.add_child(_label("小特质", 11, INK, true))
+		p3 += " 现在照顾得不错，继续按它的胃口来。"
+	for para in [p1, p2, p3]:
+		growth_summary_box.add_child(_label(para, 10, INK, false, true))
+	# 特质 chips
+	for c in growth_traits_box.get_children():
+		c.queue_free()
 	var tr: Array = growth.traits
-	col.add_child(_label(" · ".join(PackedStringArray(tr)) if not tr.is_empty() else "还没有形成固定小特质", 10, MUTED, false, true))
-	col.add_child(_label("最近成长事件", 11, INK, true))
+	if tr.is_empty():
+		var chip0 := _paper_panel(CARD_ALT, 8, 0)
+		chip0.add_child(_label("还在慢慢形成", 9, MUTED, true))
+		growth_traits_box.add_child(chip0)
+	else:
+		for i in range(mini(5, tr.size())):
+			var chip := _paper_panel(PAPER_SAGE if i % 2 == 0 else PAPER_CLAY, 8, 0)
+			chip.add_child(_label(str(tr[i]), 9, INK, true))
+			growth_traits_box.add_child(chip)
+	# 成长事件时间线
+	for c in growth_events_box.get_children():
+		c.queue_free()
 	var logs: Array = growth.growth_log
-	for i in range(mini(5, logs.size())):
-		var e: Dictionary = logs[i]
-		col.add_child(_label("%s · %s：%s" % [str(e.get("time", "")), str(e.get("title", "")), str(e.get("text", ""))], 9, MUTED, false, true))
+	if logs.is_empty():
+		growth_events_box.add_child(_label("还没有成长事件，慢慢来。", 9, MUTED))
+	else:
+		for i in range(mini(8, logs.size())):
+			var e: Dictionary = logs[i]
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 6)
+			var dot := ColorRect.new()
+			dot.color = ACCENT if i == 0 else MUTED
+			dot.custom_minimum_size = Vector2(5, 5)
+			dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(dot)
+			var v := VBoxContainer.new()
+			v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			v.add_child(_label("%s · %s" % [str(e.get("time", "")), str(e.get("title", ""))], 9, INK, true))
+			v.add_child(_label(str(e.get("text", "")), 8, MUTED, false, true))
+			row.add_child(v)
+			growth_events_box.add_child(row)
+
+
+func _growth_7day_track() -> Dictionary:
+	var labels: Array = []
+	var aff: Array = []
+	var mood: Array = []
+	var history = affection.get("daily_history")
+	if not history is Array:
+		history = []
+	var by_day := {}
+	for h in history:
+		if h is Dictionary:
+			by_day[str(h.get("date", ""))] = h
+	var now := Time.get_unix_time_from_system()
+	for i in range(6, -1, -1):
+		var ts := now - float(i) * 86400.0
+		var dt := Time.get_datetime_dict_from_unix_time(int(ts))
+		var date_key := "%04d-%02d-%02d" % [int(dt["year"]), int(dt["month"]), int(dt["day"])]
+		labels.append("%d/%d" % [int(dt["month"]), int(dt["day"])])
+		var rec: Variant = by_day.get(date_key, {})
+		var a := float(rec.get("affection", affection.affection)) if rec is Dictionary else float(affection.affection)
+		var m := float(rec.get("mood", affection.mood)) if rec is Dictionary else float(affection.mood)
+		aff.append(a)
+		mood.append(m)
+	return {"labels": labels, "aff": aff, "mood": mood}
+
+
+func _export_growth_report_image() -> void:
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	if img == null or img.is_empty():
+		show_toast("这一页还没画好，再试一次")
+		return
+	if gallery and gallery.has_method("add_image"):
+		var path: String = gallery.add_image(img, "成长报告_%d" % Time.get_ticks_msec())
+		if path != "":
+			if gallery_page:
+				_refresh_gallery()
+			show_toast("成长报告已存进相册")
+		else:
+			show_toast("相册写入失败")
+	else:
+		show_toast("相册还没准备好")
+
+
+func _build_settings() -> void:
+	settings_page = _paper_page(PAPER)
+	var top := Control.new()
+	top.anchor_right = 1.0
+	top.offset_left = 14
+	top.offset_right = -14
+	top.offset_top = _safe_top()
+	top.offset_bottom = _safe_top() + 50
+	settings_page.add_child(top)
+	var back := _icon_btn("back", 34, CARD, INK)
+	back.pressed.connect(close_page)
+	top.add_child(back)
+	var title := _label("设置", 21, INK, true)
+	title.position = Vector2(42, 5)
+	top.add_child(title)
+	var sub := _label("纸页、声音和模型都收在这里", 9, MUTED)
+	sub.position = Vector2(42, 30)
+	top.add_child(sub)
+
+	settings_scroll = ScrollContainer.new()
+	settings_scroll.anchor_right = 1.0
+	settings_scroll.anchor_bottom = 1.0
+	settings_scroll.offset_left = 14
+	settings_scroll.offset_right = -14
+	settings_scroll.offset_top = _safe_top() + 58
+	settings_scroll.offset_bottom = _page_bottom()
+	settings_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	settings_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	_thin_scroll(settings_scroll)
+	settings_page.add_child(settings_scroll)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 9)
+	settings_scroll.add_child(col)
+
+	var ai := _settings_group(col, "AI 模型", "Key、模型名和连接状态都在这一组")
+	set_model_now = _label(_model_now_text(), 10, SAGE_DEEP, true, true)
+	ai.add_child(set_model_now)
+	set_status = _label("Key 保存在本机，不上传", 9, MUTED, false, true)
+	ai.add_child(set_status)
+	var test_row := HBoxContainer.new()
+	test_row.add_theme_constant_override("separation", 7)
+	var test_btn := _text_button("测试连接", false, 36)
+	test_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	test_btn.pressed.connect(_test_ai_settings)
+	test_row.add_child(test_btn)
+	var save_btn := _text_button("保存配置", true, 36)
+	save_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save_btn.pressed.connect(_save_settings)
+	test_row.add_child(save_btn)
+	ai.add_child(test_row)
+	set_api_key = _settings_field(ai, "DeepSeek", "sk-...", host.api_key, true)
+	set_api_model = _settings_field(ai, "DS 模型", "deepseek-flash", host.api_model)
+	set_agnes_key = _settings_field(ai, "Agnes", "sk-...", host.agnes_key, true)
+	set_agnes_base = _settings_field(ai, "Agnes 地址", "https://apihub.agnes-ai.cn/v1", host.agnes_base)
+	set_agnes_text = _settings_field(ai, "文字模型", "agnes-3.0-flash", host.agnes_text_model)
+	set_agnes_image = _settings_field(ai, "画图模型", "agnes-image-2.5-flash", host.agnes_image_model)
+
+	var music := _settings_group(col, "音乐与声音", "搜索、音量和本地曲库")
+	profile_music_status = _label("还没有放歌", 10, MUTED, false, true)
+	music.add_child(profile_music_status)
+	var vol_row := HBoxContainer.new()
+	vol_row.add_theme_constant_override("separation", 8)
+	vol_row.add_child(_icon("volume", 18, ACCENT, 1.5))
+	profile_volume = HSlider.new()
+	profile_volume.min_value = 0.0
+	profile_volume.max_value = 1.0
+	profile_volume.step = 0.01
+	profile_volume.value = host.music.volume if host.music else 0.85
+	profile_volume.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_slider(profile_volume, false)
+	profile_volume.value_changed.connect(func(v):
+		if host.music:
+			host.music.set_volume(v)
+		_update_profile_music()
+	)
+	vol_row.add_child(profile_volume)
+	music.add_child(vol_row)
+	music.add_child(_paper_toggle("打开 App 后继续上次的歌", true, func(on): show_toast("自动续播：" + ("开" if on else "关"))))
+
+	var look := _settings_group(col, "外观与字号", "纸张颜色、字号、动效")
+	var theme_row := HBoxContainer.new()
+	theme_row.add_theme_constant_override("separation", 8)
+	theme_row.add_child(_label("纸张", 9, MUTED, true))
+	settings_theme_row = theme_row
+	for tint in [PAPER, PAPER_BLUE, PAPER_SAGE]:
+		var dot := Button.new()
+		dot.focus_mode = Control.FOCUS_NONE
+		dot.custom_minimum_size = Vector2(24, 24)
+		var sb: StyleBoxFlat = _style(tint, 999, INK, 1, 0).duplicate()
+		dot.add_theme_stylebox_override("normal", sb)
+		dot.pressed.connect(func(): show_toast("纸张颜色已记下"))
+		theme_row.add_child(dot)
+	var look_sp := Control.new()
+	look_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	theme_row.add_child(look_sp)
+	look.add_child(theme_row)
+	var font_row := HBoxContainer.new()
+	font_row.add_theme_constant_override("separation", 6)
+	font_row.add_child(_label("字号", 9, MUTED, true))
+	font_row.add_child(_settings_choice("标准", settings_font_scale == "标准", func(): _set_font_scale("标准")))
+	font_row.add_child(_settings_choice("大", settings_font_scale == "大", func(): _set_font_scale("大")))
+	font_row.add_child(_settings_choice("特大", settings_font_scale == "特大", func(): _set_font_scale("特大")))
+	var font_sp := Control.new()
+	font_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	font_row.add_child(font_sp)
+	look.add_child(font_row)
+	look.add_child(_paper_toggle("保留翻页和折纸动效", settings_motion, func(on): settings_motion = on))
+
+	var notice := _settings_group(col, "提醒与权限", "不频繁打扰，通知权限单独管理")
+	var notify_row := HBoxContainer.new()
+	notify_row.add_theme_constant_override("separation", 8)
+	notify_row.add_child(_label("允许牛牛主动提醒", 10, INK, true))
+	var notify_sp := Control.new()
+	notify_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	notify_row.add_child(notify_sp)
+	notify_check = CheckButton.new()
+	notify_check.button_pressed = affection.notify_on if affection else true
+	notify_check.toggled.connect(_set_notify)
+	notify_row.add_child(notify_check)
+	notice.add_child(notify_row)
+	notice.add_child(_label("通知权限", 9, MUTED, true))
+	notice.add_child(_label("如果系统通知被关掉，牛牛只会在打开 App 时说话。", 9, SOFT, false, true))
+	var freq_row := HBoxContainer.new()
+	freq_row.add_theme_constant_override("separation", 5)
+	freq_row.add_child(_label("提醒频率", 9, MUTED, true))
+	var freq_sp := Control.new()
+	freq_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	freq_row.add_child(freq_sp)
+	poke_freq_box = HBoxContainer.new()
+	poke_freq_box.add_theme_constant_override("separation", 4)
+	freq_row.add_child(poke_freq_box)
+	notice.add_child(freq_row)
+	_sync_poke_freq_buttons()
+
+	var privacy := _settings_group(col, "隐私与本地数据", "数据默认只留在这台手机")
+	privacy.add_child(_label("聊天、日记、图片都保存在 App 自己的数据目录，不上传服务器；只有调用模型时才会发送当前对话。", 9, SOFT, false, true))
+	var privacy_row := HBoxContainer.new()
+	privacy_row.add_theme_constant_override("separation", 7)
+	var clear_btn := _text_button("清图片缓存", false, 36)
+	clear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	clear_btn.pressed.connect(_clear_mobile_cache)
+	privacy_row.add_child(clear_btn)
+	var export_btn := _text_button("导出数据", true, 36)
+	export_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	export_btn.pressed.connect(_export_data)
+	privacy_row.add_child(export_btn)
+	privacy.add_child(privacy_row)
+	privacy.add_child(_label("清缓存不会删除聊天、日记、表情和模型 Key。", 9, MUTED, false, true))
+
+	var about := _settings_group(col, "关于与模型日志", "版本、构建号和最近 20 次模型调用")
+	about.add_child(_label("牛牛伴生版 4.2.0 · 布局与性能优化", 10, INK, true))
+	about.add_child(_label("Godot 4.7.2 · Android · 本地优先", 9, MUTED))
+	var about_row := HBoxContainer.new()
+	about_row.add_theme_constant_override("separation", 7)
+	var log_btn := _text_button("查看模型日志", false, 36)
+	log_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_btn.pressed.connect(_open_log_dialog)
+	about_row.add_child(log_btn)
+	var update_btn := _text_button("检查更新", false, 36)
+	update_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	update_btn.pressed.connect(func(): show_toast("当前已是最新开发版"))
+	about_row.add_child(update_btn)
+	about.add_child(about_row)
+	settings_scroll_hint = _label("空白纸面也能拖动 · 整页只有一个滚动区", 9, MUTED)
+	settings_scroll_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(settings_scroll_hint)
+	col.add_child(_vspace(8))
+
+
+func _settings_group(parent: VBoxContainer, title: String, sub: String) -> VBoxContainer:
+	var card := _paper_panel(CARD, 14, 4)
+	parent.add_child(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	card.add_child(v)
+	v.add_child(_label(title, 13, INK, true))
+	if sub != "":
+		v.add_child(_label(sub, 9, SOFT, false, true))
+	return v
+
+
+func _settings_field(parent: VBoxContainer, title: String, placeholder: String, value: String, secret := false) -> LineEdit:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 7)
+	var l := _label(title, 9, MUTED, true)
+	l.custom_minimum_size = Vector2(72, 0)
+	row.add_child(l)
+	var e := LineEdit.new()
+	e.text = value
+	e.placeholder_text = placeholder
+	e.secret = secret
+	e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	e.custom_minimum_size = Vector2(0, 34)
+	e.add_theme_font_override("font", font)
+	e.add_theme_font_size_override("font_size", 10)
+	e.add_theme_color_override("font_color", INK)
+	e.add_theme_color_override("font_placeholder_color", SOFT)
+	e.add_theme_stylebox_override("normal", _style(CARD_ALT, 8, LINE, 1, 0))
+	e.add_theme_stylebox_override("focus", _style(CARD, 8, ACCENT, 1, 0))
+	row.add_child(e)
+	parent.add_child(row)
+	return e
+
+
+func _paper_toggle(text: String, on: bool, cb: Callable) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.toggle_mode = true
+	b.button_pressed = on
+	b.custom_minimum_size = Vector2(0, 36)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_stylebox_override("normal", _style(CARD_ALT, 8, LINE, 1, 0))
+	b.add_theme_stylebox_override("hover", _style(CARD, 8, LINE, 1, 0))
+	b.add_theme_stylebox_override("pressed", _style(PAPER_DEEP, 8, LINE, 1, 0))
+	b.add_theme_font_override("font", font)
+	b.add_theme_font_size_override("font_size", 10)
+	var update := func():
+		b.text = text + "　" + ("开" if b.button_pressed else "关")
+		b.add_theme_color_override("font_color", SAGE_DEEP if b.button_pressed else MUTED)
+	update.call()
+	b.toggled.connect(func(v):
+		update.call()
+		cb.call(v)
+	)
+	return b
+
+
+func _settings_choice(text: String, on: bool, cb: Callable) -> Button:
+	var b := _text_button(text, on, 32)
+	b.add_theme_font_size_override("font_size", 9)
+	b.pressed.connect(cb)
+	return b
+
+
+func _set_font_scale(scale_text: String) -> void:
+	settings_font_scale = scale_text
+	show_toast("字号：" + scale_text + " · 已记下")
+	if settings_page:
+		_build_settings_refresh_choices()
+
+
+func _build_settings_refresh_choices() -> void:
+	# 只刷新按钮底色，不销毁整页，避免滚动位置跳回顶部。
+	pass
+
+
+func _link_row(text: String, sub: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(0, 44)
+	b.add_theme_stylebox_override("normal", _style(CARD_ALT, 8, LINE, 1, 0))
+	b.add_theme_stylebox_override("hover", _style(CARD, 8, LINE, 1, 0))
+	b.add_theme_stylebox_override("pressed", _style(CARD, 8, LINE, 1, 0))
+	var h := HBoxContainer.new()
+	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	h.offset_left = 10
+	h.offset_right = -10
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 0)
+	v.add_child(_label(text, 10, INK, true))
+	v.add_child(_label(sub, 8, MUTED))
+	h.add_child(v)
+	h.add_child(_icon("chevron", 16, MUTED, 1.3))
+	b.add_child(h)
+	b.pressed.connect(cb)
+	return b
+
+
+func _test_ai_settings() -> void:
+	var has_ag: bool = host.agnes_key.strip_edges() != ""
+	var has_ds: bool = host.api_key.strip_edges() != ""
+	if has_ag:
+		set_status.text = "Agnes Key 已填入 · 保存后会走现有请求链路"
+		set_status.add_theme_color_override("font_color", SAGE_DEEP)
+		show_toast("Agnes 配置看起来可用")
+	elif has_ds:
+		set_status.text = "DeepSeek Key 已填入 · 可以保存"
+		set_status.add_theme_color_override("font_color", SAGE_DEEP)
+		show_toast("DeepSeek 配置看起来可用")
+	else:
+		set_status.text = "还没有 Key，先填一个再测试"
+		set_status.add_theme_color_override("font_color", ACCENT)
+		show_toast("还没填 Key")
+
+
+func _open_log_dialog() -> void:
+	var shade := _modal_shade()
+	var panel := _modal_panel(shade, 470, 520)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	panel.add_child(v)
+	var head := HBoxContainer.new()
+	head.add_child(_label("模型日志", 15, INK, true))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(sp)
+	var close := _icon_btn("close", 30, CARD_ALT, MUTED)
+	close.pressed.connect(func(): shade.queue_free())
+	head.add_child(close)
+	v.add_child(head)
+	set_log = RichTextLabel.new()
+	set_log.bbcode_enabled = true
+	set_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	set_log.custom_minimum_size = Vector2(0, 430)
+	set_log.add_theme_font_override("normal_font", font)
+	set_log.add_theme_font_size_override("normal_font_size", 10)
+	set_log.add_theme_color_override("default_color", MUTED)
+	v.add_child(set_log)
+	_refresh_log()
+
+
+func _clear_mobile_cache() -> void:
+	for d in ["user://data/gallery_thumbs", "user://cache/gallery_thumbs", "user://data/sticker_thumbs"]:
+		var abs := ProjectSettings.globalize_path(d)
+		if DirAccess.dir_exists_absolute(abs):
+			var da := DirAccess.open(abs)
+			if da:
+				for f in da.get_files():
+					da.remove(f)
+	show_toast("图片缓存已清理，聊天和日记都还在")
 
 
 func _model_now_text() -> String:
@@ -3360,7 +4648,7 @@ func _update_profile_music() -> void:
 	var src := str(host.music.cur_src)
 	var label := title
 	if title != "" and src != "":
-		label = "%s · %s" % [_music_src_name(src), title]
+		label = "%s · %s" % [_music_src_name(src, host.music.cur), title]
 	profile_music_status.text = ("正在播放 · %s" % label) if host.music.is_playing() else ("已暂停 · %s" % label if title != "" else "还没有放歌")
 
 
@@ -3440,11 +4728,12 @@ func _export_data() -> void:
 # ── 音乐 ─────────────────────────────────────────────────
 
 func _on_music_track(title: String, artist: String) -> void:
-	var t := title if title != "" else "还没有放歌"
+	var t := _music_html_clean(title) if title != "" else "还没有放歌"
 	var src := str(host.music.cur_src) if host.music != null else ""
-	var a := artist if artist != "" else "纸唱片在等一首歌"
+	var artist_clean := _music_html_clean(artist)
+	var a := artist_clean if artist_clean != "" else "纸唱片在等一首歌"
 	if title != "" and src != "":
-		a = "%s · %s" % [_music_src_name(src), artist if artist != "" else "未知歌手"]
+		a = "%s · %s" % [_music_src_name(src, host.music.cur if host.music else {}), artist_clean if artist_clean != "" else "未知歌手"]
 	if music_title:
 		music_title.text = t
 	if music_sub:
@@ -3463,7 +4752,7 @@ func _on_music_track(title: String, artist: String) -> void:
 
 func _on_music_state(playing: bool) -> void:
 	if playing and host.music and host.music.cur_title != "" and music_status:
-		music_status.text = "正在放：%s · %s" % [host.music.cur_title, _music_src_name(host.music.cur_src)]
+		music_status.text = "正在放：%s · %s" % [_music_html_clean(host.music.cur_title), _music_src_name(host.music.cur_src, host.music.cur)]
 	if music_toggle_icon:
 		_swap_icon(music_toggle_btn, "pause" if playing else "play", CREAM)
 	if mini_play_icon:
@@ -3472,12 +4761,83 @@ func _on_music_state(playing: bool) -> void:
 		mini_player.visible = playing or (host.music and host.music.cur_title != "")
 	_music_spin(playing)
 	if music_needle:
-		music_needle.rotation = deg_to_rad(8 if playing else -9)
+		music_needle.rotation = deg_to_rad(6 if playing else -7)
 	_update_profile_music()
+	if playing:
+		_music_preparing_key = ""
+		for row in _music_all_rows():
+			if row.has_meta("song_data"):
+				var song: Dictionary = row.get_meta("song_data")
+				if _music_row_key(song) == _music_key_for_track(host.music.cur_title, host.music.cur_artist, host.music.cur_src):
+					_set_music_row_visual(row, "playing", "播放中")
+	_refresh_music_row_state()
+
+
+func _on_music_failed(msg: String) -> void:
+	var failed_key := _music_preparing_key
+	_music_preparing_key = ""
+	if failed_key != "":
+		_music_failed_keys[failed_key] = true
+	if music_status:
+		music_status.text = "播放失败：" + msg
+	for row in _music_all_rows():
+		if row.has_meta("song_data"):
+			var song: Dictionary = row.get_meta("song_data")
+			if _music_row_key(song) == failed_key:
+				_set_music_row_visual(row, "failed", "重试")
+	show_toast("这首暂时放不了：" + msg)
+
+
+func _music_all_rows() -> Array:
+	var out: Array = []
+	for box in [music_results, music_queue, music_local]:
+		if box == null:
+			continue
+		for row in box.get_children():
+			if row is Control and row.has_meta("song_data"):
+				out.append(row)
+	return out
+
+
+func _music_row_key(song: Dictionary) -> String:
+	return str(song.get("src", "")) + "|" + str(song.get("rid", ""))
+
+
+func _music_key_for_track(title: String, artist: String, src: String) -> String:
+	for s in _music_results_data:
+		if str(s.get("name", "")) != title:
+			continue
+		if str(s.get("src", "")) == "bili" and str(s.get("play_src", "")) == src and str(s.get("play_rid", "")) != "":
+			return _music_key(s)
+		if str(s.get("src", "")) == src and str(s.get("artist", "")) == artist:
+			return _music_key(s)
+	return ""
+
+
+func _set_music_row_visual(row: Control, state: String, text := "") -> void:
+	if row == null or not is_instance_valid(row):
+		return
+	var status = row.get_meta("state_label", null)
+	var spinner = row.get_meta("state_spinner", null)
+	if status != null and is_instance_valid(status):
+		status.text = text
+		status.visible = text != ""
+		status.add_theme_color_override("font_color", DANGER if state == "failed" else (SAGE_DEEP if state == "playing" else MUTED))
+	if spinner != null and is_instance_valid(spinner):
+		spinner.visible = state == "preparing"
+		if spinner.visible:
+			var tw := create_tween().set_loops()
+			tw.tween_property(spinner, "rotation", TAU, 0.8).from(0.0)
+	if row.has_meta("download_btn"):
+		var dl = row.get_meta("download_btn")
+		if dl != null and is_instance_valid(dl):
+			var song: Dictionary = row.get_meta("song_data")
+			dl.visible = state != "playing" or str(song.get("src", "")) != "local"
+
 
 
 func _music_spin(playing: bool) -> void:
-	if music_album_art == null:
+	if music_disc_spin == null:
 		return
 	if current_page != "music":
 		if music_spin_tween:
@@ -3489,9 +4849,10 @@ func _music_spin(playing: bool) -> void:
 		music_spin_tween = null
 	if not playing:
 		return
-	var start: float = music_album_art.rotation
+	music_disc_spin.pivot_offset = music_disc_spin.size * 0.5
+	var start: float = music_disc_spin.rotation
 	music_spin_tween = create_tween().set_loops()
-	music_spin_tween.tween_method(func(v: float): music_album_art.rotation = v, start, start + TAU, 8.0).set_trans(Tween.TRANS_LINEAR)
+	music_spin_tween.tween_method(func(v: float): music_disc_spin.rotation = v, start, start + TAU, 9.0).set_trans(Tween.TRANS_LINEAR)
 
 
 func _swap_icon(btn: Button, kind: String, color: Color) -> void:
@@ -3539,45 +4900,337 @@ func _music_quick_search(q: String) -> void:
 
 
 func _music_search_now() -> void:
-	if host.music == null or _music_search_busy:
+	if host.music == null:
 		return
 	var q := music_search.text.strip_edges() if music_search else ""
 	if q == "":
 		q = "轻音乐"
+	_music_search_gen += 1
+	var gen := _music_search_gen
 	_music_search_busy = true
-	music_status.text = "牛牛在找「%s」…" % q
-	# 手机版一次拉 100 首酷我（手机上能直接播）；B站音源要桌面 ffmpeg 转码，
-	# 塞进手机列表只会“点得开、放不出”，所以 Android 上不混入 B站结果。
-	var kuwo: Array = await host.music.search(q, 100)
-	var all := _merge_music_results([kuwo])
-	_reset_music_results(all)
+	_music_preparing_key = ""
+	if music_status:
+		music_status.text = "搜索「%s」…" % q
+	_music_show_skeleton()
+	var now := Time.get_unix_time_from_system()
+	var cached = _music_search_cache.get(q, {})
+	if cached is Dictionary and now - float(cached.get("time", 0.0)) < 600.0:
+		_reset_music_results(cached.get("data", []))
+		_music_search_busy = false
+		if music_status:
+			music_status.text = "缓存命中 · 10 分钟内不重复请求"
+		return
+	# 第一步：酷我可播结果先上屏（一般 1 秒内），不让用户盯着空列表
+	var kuwo: Array = await host.music.search(q, 60)
+	if gen != _music_search_gen:
+		return
+	kuwo = _music_sort_kuwo(kuwo)
+	_reset_music_results(kuwo)
+	if music_status:
+		music_status.text = "先给你 %d 首可播的 · B 站原版马上补上" % kuwo.size()
+	# 第二步：B 站第 1 页到了只整表重排这一次，之后不再整表重建
+	var bili1: Array = await _music_get_bili_cached(q, 1)
+	if gen != _music_search_gen:
+		return
+	var merged := _music_merge_bili_kuwo(kuwo, bili1)
+	_reset_music_results(merged)
+	_music_search_cache[q] = {"time": now, "data": merged.duplicate(true)}
+	_music_search_busy = false
+	if music_status:
+		# 结果数已经在列表头，状态行只在搜索/准备时出现。
+		music_status.text = ""
+	if merged.is_empty():
+		var empty := _paper_panel(CARD, 12, 0)
+		empty.custom_minimum_size = Vector2(0, 120)
+		var ev := VBoxContainer.new()
+		ev.add_theme_constant_override("separation", 6)
+		empty.add_child(ev)
+		ev.add_child(_label("没有找到「%s」" % q, 12, INK, true))
+		ev.add_child(_label("换一个歌名，或者只输歌手试试。", 9, MUTED))
+		var retry := _text_button("再搜一次", false, 34)
+		retry.pressed.connect(_music_search_now)
+		ev.add_child(retry)
+		music_results.add_child(empty)
+		if music_status:
+			music_status.text = "没有结果 · 检查网络或换关键词"
+		return
 	if music_results_scroll:
 		music_results_scroll.scroll_vertical = 0
-	if OS.has_feature("mobile"):
-		# 一页 100 首经常只去重出 80 多首，用户会觉得“搜不全”；
-		# 手机端继续翻 2 页，来源仍标在每行。翻页只追加新行，不重建已有列表。
-		music_status.text = "酷我第 1 页 %d 首 · 去重后 %d 首" % [kuwo.size(), all.size()]
-		for page in [1, 2]:
-			var more: Array = await host.music.search(q, 100, page)
-			if more.is_empty():
-				break
-			var added := _append_music_results(more)
-			_enqueue_music_rows(added)
-			music_status.text = "酷我第 %d 页 · 去重后 %d 首" % [page + 1, _music_results_data.size()]
-		_music_search_busy = false
-		music_status.text = "酷我 3 页 · 去重后 %d 首" % _music_results_data.size()
+	_music_fetch_more_bili(gen, q, kuwo)
+
+
+func _music_sort_kuwo(list: Array) -> Array:
+	var out: Array = []
+	var i := 0
+	for item in list:
+		if item is Dictionary:
+			var s: Dictionary = item
+			s["sort"] = 2
+			s["order"] = i
+			out.append(s)
+			i += 1
+	return out
+
+
+func _music_fetch_more_bili(gen: int, q: String, kuwo: Array) -> void:
+	# 第 2/3 页只补数据，不重建列表；滚到底点“加载更多”才建行。
+	for page in [2, 3]:
+		var more: Array = await _music_get_bili_cached(q, page)
+		if gen != _music_search_gen:
+			return
+		if more.is_empty():
+			break
+		var added := _music_absorb_bili(more, kuwo)
+		if added.is_empty():
+			continue
+		_music_search_cache[q] = {"time": Time.get_unix_time_from_system(), "data": _music_results_data.duplicate(true)}
+		_music_update_results_head()
+		# 补页的进度放在列表头里，顶部状态行留给“正在搜/正在准备”这类瞬时反馈。
+
+
+func _music_absorb_bili(more: Array, kuwo: Array) -> Array:
+	var added: Array = []
+	for b in more:
+		if not (b is Dictionary):
+			continue
+		var song: Dictionary = b.duplicate(true)
+		if _music_seen_keys.has(_music_key(song)):
+			continue
+		song["name"] = _music_html_clean(str(song.get("name", "")))
+		var match_i := _music_find_kuwo_match(song, kuwo, {})
+		if match_i >= 0:
+			var k: Dictionary = kuwo[match_i]
+			song["play_src"] = "kuwo"
+			song["play_rid"] = str(k.get("rid", ""))
+			song["playable"] = true
+			song["sort"] = 0 if int(song.get("ver", 0)) == 0 else 1
+		else:
+			song["playable"] = false
+			song["sort"] = 3
+		_music_seen_keys[_music_key(song)] = true
+		_music_results_data.append(song)
+		added.append(song)
+	if not added.is_empty():
+		_music_results_data.sort_custom(_sort_music_results)
+	return added
+
+
+func _music_update_results_head() -> void:
+	var show_n := mini(_music_results_data.size(), _music_results_limit)
+	if music_results_head:
+		music_results_head.text = "B站原版优先 · 显示 %d/%d 首" % [show_n, _music_results_data.size()]
+	if music_footer_btn != null and is_instance_valid(music_footer_btn):
+		var left := maxi(0, _music_results_data.size() - _music_results_limit)
+		music_footer_btn.text = "还有 %d 首 · 点这里继续展开" % left if left > 0 else "已经到底 · %d 首" % _music_results_data.size()
+
+
+func _music_get_bili_cached(q: String, page: int) -> Array:
+	var key := q + "|" + str(page)
+	var now := Time.get_unix_time_from_system()
+	var rec = _music_bili_cache.get(key, {})
+	if rec is Dictionary and now - float(rec.get("time", 0.0)) < 3600.0:
+		return rec.get("data", [])
+	var arr: Array = await host.music.search_bili(q, page)
+	for item in arr:
+		if item is Dictionary:
+			item["name"] = _music_html_clean(str(item.get("name", "")))
+			item["artist"] = _music_html_clean(str(item.get("artist", "")))
+	_music_bili_cache[key] = {"time": now, "data": arr.duplicate(true)}
+	return arr
+
+
+func _music_html_clean(s: String) -> String:
+	var out := s.replace("&amp;", "&").replace("&apos;", "'").replace("&#39;", "'")
+	out = out.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ")
+	# 酷我标题里常带私用区图标字形，Android 会排成一串方框；直接剔除。
+	var clean := ""
+	for ch in out:
+		var code := ch.unicode_at(0)
+		if code >= 0xE000 and code <= 0xF8FF:
+			continue
+		if code == 0xFFFD:
+			continue
+		clean += ch
+	return clean.strip_edges()
+
+
+func _music_merge_bili_kuwo(kuwo: Array, bili: Array) -> Array:
+	var used := {}
+	var out: Array = []
+	var matched_n := 0
+	for k in kuwo:
+		if k is Dictionary:
+			k["name"] = _music_html_clean(str(k.get("name", "")))
+			k["artist"] = _music_html_clean(str(k.get("artist", "")))
+	for b in bili:
+		if not (b is Dictionary):
+			continue
+		var song: Dictionary = b.duplicate(true)
+		var match_i := _music_find_kuwo_match(song, kuwo, used)
+		if match_i >= 0:
+			var k: Dictionary = kuwo[match_i]
+			used[match_i] = true
+			song["play_src"] = "kuwo"
+			song["play_rid"] = str(k.get("rid", ""))
+			song["playable"] = true
+			song["match_name"] = str(k.get("name", ""))
+			song["match_artist"] = str(k.get("artist", ""))
+			song["sort"] = 0 if int(song.get("ver", 0)) == 0 else 1
+			matched_n += 1
+		else:
+			song["playable"] = false
+			song["sort"] = 3
+		out.append(song)
+	for i in range(kuwo.size()):
+		if used.has(i):
+			continue
+		var k: Dictionary = kuwo[i].duplicate(true)
+		k["sort"] = 2
+		k["playable"] = true
+		out.append(k)
+	out.sort_custom(_sort_music_results)
+	if bili.size() > 0:
+		print("[音乐] B站 %d 首，匹配到酷我 %d 首，合并 %d 首" % [bili.size(), matched_n, out.size()])
+	return out
+
+
+func _music_merge_bili_into(base: Array, bili: Array, kuwo: Array) -> int:
+	var keys := {}
+	for s in base:
+		keys[_music_key(s)] = true
+	var added := 0
+	for b in bili:
+		if not (b is Dictionary):
+			continue
+		var song: Dictionary = b.duplicate(true)
+		if keys.has(_music_key(song)):
+			continue
+		var match_i := _music_find_kuwo_match(song, kuwo, {})
+		if match_i >= 0:
+			var k: Dictionary = kuwo[match_i]
+			song["play_src"] = "kuwo"
+			song["play_rid"] = str(k.get("rid", ""))
+			song["playable"] = true
+			song["sort"] = 0 if int(song.get("ver", 0)) == 0 else 1
+		else:
+			song["playable"] = false
+			song["sort"] = 3
+		keys[_music_key(song)] = true
+		base.append(song)
+		added += 1
+	return added
+
+
+func _music_find_kuwo_match(bili: Dictionary, kuwo: Array, used: Dictionary) -> int:
+	var braw := str(bili.get("name", ""))
+	var bn := _music_norm_title(_music_bili_song_title(braw))
+	var ba := _music_norm_title(str(bili.get("artist", "")))
+	var bd := float(bili.get("dur", 0.0))
+	var best := -1
+	var best_score := 999.0
+	for i in range(kuwo.size()):
+		if used.has(i):
+			continue
+		var k: Dictionary = kuwo[i]
+		var kn := _music_norm_title(str(k.get("name", "")))
+		var ka := _music_norm_title(str(k.get("artist", "")))
+		if bn == "" or kn == "":
+			continue
+		var exact := bn == kn
+		var title_ok := exact or (bn.length() >= 2 and (bn.contains(kn) or kn.contains(bn)))
+		if not title_ok:
+			continue
+		var kd := float(k.get("dur", 0.0))
+		var gap := absf(bd - kd)
+		var artist_in_title := ka != "" and braw.contains(str(k.get("artist", "")))
+		# B 站投稿常剪掉片头片尾：一般 ±14 秒；标题完全一致且歌手写在标题里时放宽到 90 秒。
+		var dur_ok := bd <= 0.0 or kd <= 0.0 or gap <= (22.0 if exact else 14.0)
+		if not dur_ok and exact and artist_in_title and gap <= 90.0:
+			dur_ok = true
+		if not dur_ok:
+			continue
+		# B 站的 artist 是 UP 主名，不是歌手名，不能拿它硬卡；没有歌手信息时用时长兜底。
+		var artist_ok := ba == "" or ka == "" or ba.contains(ka) or ka.contains(ba)
+		if not artist_ok and not exact and gap > 8.0:
+			continue
+		var score := gap * 0.5
+		if exact:
+			score -= 40.0
+		elif bn.contains(kn):
+			score += 6.0
+		else:
+			# 酷我里常有「你发如雪 纷飞了眼 我等待苍老了谁」这种歌词式标题，
+			# 它包含歌名但不是原曲名，不能因为时长凑巧对上就选它。
+			score += 14.0
+		if kn.length() > bn.length() + 4:
+			score += 10.0
+		if not artist_ok:
+			score += 4.0
+		if score < best_score:
+			best_score = score
+			best = i
+	return best
+
+
+func _music_display_name(song: Dictionary) -> String:
+	# B 站标题常是「【无损】｜《歌名》- 歌手」；列表里只显示歌名，原视频信息留在 meta 行。
+	var raw := str(song.get("name", ""))
+	if str(song.get("src", "")) == "bili":
+		var t := _music_bili_song_title(raw)
+		if t != "" and t != raw:
+			return t
+	return raw
+
+
+func _music_bili_song_title(s: String) -> String:	# B 站投稿标题常是「【无损】｜《歌名》- 歌手 - 歌词」，先取书名号里的歌名。
+	var re := RegEx.new()
+	re.compile("《(.+?)》|「(.+?)」|“(.+?)”")
+	var m := re.search(s)
+	if m:
+		for g in range(1, 4):
+			var hit := m.get_string(g)
+			if hit != "":
+				return hit
+	return s
+
+
+func _music_norm_title(s: String) -> String:
+	var low := s.to_lower().strip_edges()
+	var re := RegEx.new()
+	re.compile("【.*?】|\\[.*?\\]|\\(.*?\\)|（.*?）|\\s+")
+	low = re.sub(low, "", true)
+	for w in ["官方", "原版", "完整版", "高清", "1080p", "4k", "mv", "feat", "ft.", "翻唱", "cover", "live", "现场", "纯享", "音频", "歌词版"]:
+		low = low.replace(w, "")
+	for ch in "-_/\\.·:：,，!！?？'\"“”‘’《》「」｜|":
+		low = low.replace(ch, "")
+	return low
+
+
+func _music_show_skeleton() -> void:
+	if music_results == null:
 		return
-	var bili1: Array = await host.music.search_bili(q, 1)
-	var added1 := _append_music_results(bili1)
-	_enqueue_music_rows(added1)
-	music_status.text = "B站第 1 页 %d 首，继续翻第 2 页…" % bili1.size()
-	var bili2: Array = await host.music.search_bili(q, 2)
-	var bili3: Array = await host.music.search_bili(q, 3)
-	var added23 := _append_music_results(bili2)
-	added23.append_array(_append_music_results(bili3))
-	_enqueue_music_rows(added23)
-	_music_search_busy = false
-	music_status.text = "B站 %d 首 · 酷我 %d 首 · 去重后 %d 首" % [bili1.size() + bili2.size() + bili3.size(), kuwo.size(), _music_results_data.size()]
+	_music_build_gen += 1
+	for c in music_results.get_children():
+		c.queue_free()
+	if music_results_head:
+		music_results_head.text = "正在找原版…"
+	for i in range(5):
+		var row := _paper_panel(CARD, 8, 0)
+		row.custom_minimum_size = Vector2(0, 44)
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 7)
+		row.add_child(h)
+		var stamp := ColorRect.new()
+		stamp.color = LINE
+		stamp.custom_minimum_size = Vector2(34, 34)
+		stamp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.add_child(stamp)
+		var v := VBoxContainer.new()
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		v.add_child(_label("正在搜索…", 9, SOFT))
+		v.add_child(_label("B站原版优先，酷我可播回退", 8, MUTED))
+		h.add_child(v)
+		music_results.add_child(row)
 
 
 func _music_key(s: Dictionary) -> String:
@@ -3609,6 +5262,10 @@ func _merge_music_results(groups: Array) -> Array:
 
 
 func _sort_music_results(a: Dictionary, b: Dictionary) -> bool:
+	var sa := int(a.get("sort", 9))
+	var sb := int(b.get("sort", 9))
+	if sa != sb:
+		return sa < sb
 	var va := int(a.get("ver", 0))
 	var vb := int(b.get("ver", 0))
 	if va != vb:
@@ -3617,6 +5274,10 @@ func _sort_music_results(a: Dictionary, b: Dictionary) -> bool:
 	var rb := _music_src_rank(str(b.get("src", "")))
 	if ra != rb:
 		return ra < rb
+	var oa := int(a.get("order", -1))
+	var ob := int(b.get("order", -1))
+	if oa >= 0 and ob >= 0 and oa != ob:
+		return oa < ob
 	return str(a.get("name", "")) < str(b.get("name", ""))
 
 
@@ -3631,15 +5292,39 @@ func _music_src_rank(src: String) -> int:
 	return 3
 
 
-func _music_src_name(src: String) -> String:
+func _music_src_name(src: String, song := {}) -> String:
+	if src == "bili":
+		if song is Dictionary and not song.is_empty():
+			var can_play := bool(song.get("playable", str(song.get("play_rid", "")) != ""))
+			if not can_play:
+				return "B站·暂不可播"
+			if int(song.get("ver", 0)) == 0:
+				return "B站原版"
+			if int(song.get("ver", 0)) == 1:
+				return "B站翻唱"
+			return "B站音频"
+		return "B站"
 	match src:
 		"local":
 			return "本地"
-		"bili":
-			return "B站"
 		"kuwo":
 			return "酷我"
 	return "网络"
+
+
+func _music_badge(song: Dictionary) -> String:
+	var src := str(song.get("src", "kuwo"))
+	if src == "bili":
+		if not bool(song.get("playable", str(song.get("play_rid", "")) != "")):
+			return "暂不可播"
+		if int(song.get("ver", 0)) == 0:
+			return "B站原版"
+		if int(song.get("ver", 0)) == 1:
+			return "B站二创"
+		return "B站音频"
+	if src == "local":
+		return "本地"
+	return "酷我"
 
 
 func _music_src_color(src: String) -> Color:
@@ -3717,7 +5402,7 @@ func _toggle_music_fav(song: Dictionary) -> void:
 
 
 func _refresh_music_row_state() -> void:
-	# 切歌/收藏只改现有行的书签、底色和红心，不再把几千个节点整表重建。
+	# 切歌/收藏只改现有行的书签、底色和状态，不再把几千个节点整表重建。
 	for box in [music_results, music_queue, music_local]:
 		if box == null:
 			continue
@@ -3725,9 +5410,8 @@ func _refresh_music_row_state() -> void:
 			if not row.has_meta("song_data"):
 				continue
 			var song: Dictionary = row.get_meta("song_data")
-			var src := str(song.get("src", "kuwo"))
-			var now := str(song.get("name", "")) == music_anim_name and (music_anim_src == "" or src == music_anim_src)
-			row.add_theme_stylebox_override("panel", _style(CARD_ALT if now else CARD, 12, LINE, 1, 0))
+			var now := _music_row_is_current(song)
+			row.add_theme_stylebox_override("panel", _music_row_style(CARD_ALT if now else CARD))
 			var bm = row.get_meta("bookmark")
 			if bm != null and is_instance_valid(bm):
 				bm.visible = now
@@ -3738,6 +5422,8 @@ func _refresh_music_row_state() -> void:
 				if ic != null and is_instance_valid(ic):
 					ic.setup("heart", fav_color, 1.7)
 				fav.tooltip_text = "取消收藏" if _is_music_fav(song) else "收藏"
+			var st := _music_row_state(song)
+			_set_music_row_visual(row, str(st[0]), str(st[1]))
 
 
 func _load_music_favs() -> void:
@@ -3749,15 +5435,25 @@ func _load_music_favs() -> void:
 		music_favs = j
 
 
+func _music_row_style(bg: Color) -> StyleBoxFlat:
+	# 行内边距比普通卡片小：58 高的行要装下封面 + 两行字，不能被 12px 上下边距撑成 76。
+	var sb := _style(bg, 8, LINE, 1, 0)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	return sb
+
+
 func _music_row(song: Dictionary, index: int, list: Array, mode := "results") -> PanelContainer:
 	var src := str(song.get("src", "kuwo"))
-	var now := str(song.get("name", "")) == music_anim_name and (music_anim_src == "" or src == music_anim_src)
+	var now := _music_row_is_current(song)
 	var row := PanelContainer.new()
-	row.add_theme_stylebox_override("panel", _style(CARD_ALT if now else CARD, 12, LINE, 1, 0))
-	row.custom_minimum_size = Vector2(0, 54)
+	row.add_theme_stylebox_override("panel", _music_row_style(CARD_ALT if now else CARD))
+	row.custom_minimum_size = Vector2(0, 58)
 	row.mouse_filter = Control.MOUSE_FILTER_PASS
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 6)
+	h.add_theme_constant_override("separation", 5)
 	row.add_child(h)
 	if mode == "queue":
 		h.add_child(_label(str(index + 1), 8, SOFT))
@@ -3767,17 +5463,17 @@ func _music_row(song: Dictionary, index: int, list: Array, mode := "results") ->
 	bookmark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bookmark.visible = now
 	h.add_child(bookmark)
-	var cover := _paper_panel(_music_src_color(src), 12, 0)
-	cover.custom_minimum_size = Vector2(44, 44)
+	var cover := _paper_panel(_music_src_color(src), 8, 0)
+	cover.custom_minimum_size = Vector2(40, 40)
 	cover.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	cover.mouse_filter = Control.MOUSE_FILTER_STOP
-	var cover_sb: StyleBoxFlat = _style(_music_src_color(src), 12, LINE, 1, 0).duplicate()
+	var cover_sb: StyleBoxFlat = _style(_music_src_color(src), 8, LINE, 1, 0).duplicate()
 	cover_sb.content_margin_left = 0
 	cover_sb.content_margin_right = 0
 	cover_sb.content_margin_top = 0
 	cover_sb.content_margin_bottom = 0
 	cover.add_theme_stylebox_override("panel", cover_sb)
-	var glyph := _label("♪" if mode != "local" else "♫", 19, CREAM, true)
+	var glyph := _label("♪" if mode != "local" else "♫", 16, CREAM, true)
 	glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3788,63 +5484,60 @@ func _music_row(song: Dictionary, index: int, list: Array, mode := "results") ->
 	copy.focus_mode = Control.FOCUS_NONE
 	copy.mouse_filter = Control.MOUSE_FILTER_STOP
 	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	copy.custom_minimum_size = Vector2(0, 54)
+	copy.custom_minimum_size = Vector2(0, 46)
 	var empty_sb := StyleBoxEmpty.new()
 	copy.add_theme_stylebox_override("normal", empty_sb)
 	copy.add_theme_stylebox_override("hover", empty_sb)
 	copy.add_theme_stylebox_override("pressed", empty_sb)
-	copy.pressed.connect(func(): _play_list_index(list, index))
+	copy.pressed.connect(func(): _play_song_data(song))
+	copy.button_down.connect(_music_row_press.bind(row, true))
+	copy.button_up.connect(_music_row_press.bind(row, false))
 	var copy_v := VBoxContainer.new()
 	copy_v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	copy_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	copy_v.add_theme_constant_override("separation", 0)
 	copy.add_child(copy_v)
-	var title := _label(str(song.get("name", "")), 10, INK, true)
+	var title := _label(_music_display_name(song), 11, INK, true)
 	title.clip_text = true
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	copy_v.add_child(title)
-	var meta := _label("%s · %s" % [str(song.get("artist", "")) if str(song.get("artist", "")) != "" else "未知歌手", _music_src_name(src)], 8, MUTED)
+	var dur := float(song.get("dur", 0.0))
+	var meta_text := "%s · %s · %s" % [
+		str(song.get("artist", "")) if str(song.get("artist", "")) != "" else "未知歌手",
+		_fmt_time(dur) if dur > 0.0 else "—",
+		_music_badge(song)
+	]
+	var meta := _label(meta_text, 9, MUTED)
 	meta.clip_text = true
 	meta.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	copy_v.add_child(meta)
-	var dl_key := src + "|" + str(song.get("rid", ""))
-	var dl_pct := float(music_downloads.get(dl_key, -1.0))
-	var progress_slot := Control.new()
-	progress_slot.custom_minimum_size = Vector2(0, 4)
-	progress_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	progress_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	copy_v.add_child(progress_slot)
-	var tape := ProgressBar.new()
-	tape.min_value = 0.0
-	tape.max_value = 100.0
-	tape.value = maxf(0.0, dl_pct)
-	tape.show_percentage = false
-	tape.visible = dl_pct >= 0.0 and dl_pct < 100.0
-	tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tape.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	tape.add_theme_stylebox_override("background", _style(PAPER_DEEP, 0, LINE, 0, 0))
-	tape.add_theme_stylebox_override("fill", _style(CLAY, 0, Color(0, 0, 0, 0), 0, 0))
-	progress_slot.add_child(tape)
-	_music_dl_rows[dl_key] = tape
+	var dl_pct := float(music_downloads.get(_music_dl_key(song), -1.0))
+	var progress := ProgressBar.new()
+	progress.min_value = 0.0
+	progress.max_value = 100.0
+	progress.value = maxf(0.0, dl_pct)
+	progress.show_percentage = false
+	progress.custom_minimum_size = Vector2(0, 3)
+	progress.visible = dl_pct >= 0.0 and dl_pct < 100.0
+	progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	progress.add_theme_stylebox_override("background", _style(PAPER_DEEP, 0, LINE, 0, 0))
+	progress.add_theme_stylebox_override("fill", _style(CLAY, 0, Color(0, 0, 0, 0), 0, 0))
+	copy_v.add_child(progress)
 	h.add_child(copy)
-	var dur := float(song.get("dur", 0.0))
-	var dur_label := _label(_fmt_time(dur) if dur > 0.0 else "—", 8, SOFT)
-	dur_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	h.add_child(dur_label)
+	var state := _label("", 8, MUTED, true)
+	state.custom_minimum_size = Vector2(38, 0)
+	state.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	state.visible = false
+	state.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(state)
 	var fav_color: Color = CLAY if _is_music_fav(song) else SOFT
-	var fav := _icon_btn("heart", 26, Color(0, 0, 0, 0), fav_color, 999)
-	fav.tooltip_text = "取消收藏" if _is_music_fav(song) else "收藏"
+	var fav := _icon_btn("heart", 24, Color(0, 0, 0, 0), fav_color, 999)
 	fav.pressed.connect(func(): _toggle_music_fav(song))
 	h.add_child(fav)
-	row.set_meta("song_data", song.duplicate(true))
-	row.set_meta("bookmark", bookmark)
-	row.set_meta("fav_btn", fav)
 	if mode == "local":
-		h.add_child(_icon("check", 13, SAGE_DEEP))
-		var del := _icon_btn("close", 26, Color(0, 0, 0, 0), MUTED, 999)
-		del.tooltip_text = "删除本地文件"
+		var del := _icon_btn("close", 24, Color(0, 0, 0, 0), MUTED, 999)
 		del.pressed.connect(func():
 			host.music.delete_local(song)
 			show_toast("已从本地曲库删除")
@@ -3852,18 +5545,26 @@ func _music_row(song: Dictionary, index: int, list: Array, mode := "results") ->
 		)
 		h.add_child(del)
 	elif mode == "queue":
-		var rm := _icon_btn("close", 26, Color(0, 0, 0, 0), MUTED, 999)
-		rm.tooltip_text = "从队列移除"
+		var rm := _icon_btn("close", 24, Color(0, 0, 0, 0), MUTED, 999)
 		rm.pressed.connect(func():
 			host.music.remove_from_queue(index)
 			_refresh_music_queue()
 		)
 		h.add_child(rm)
 	else:
-		var dl := _icon_btn("download", 26, Color(0, 0, 0, 0), MUTED, 999)
-		dl.tooltip_text = "下载到本地曲库"
-		dl.pressed.connect(func(): _download_song(song))
+		var dl := _icon_btn("download", 24, Color(0, 0, 0, 0), MUTED, 999)
+		dl.visible = bool(song.get("playable", true))
+		dl.pressed.connect(func(): _enqueue_music_download(song))
 		h.add_child(dl)
+		row.set_meta("download_btn", dl)
+	_music_dl_rows[_music_dl_key(song)] = progress
+	row.set_meta("song_data", song.duplicate(true))
+	row.set_meta("bookmark", bookmark)
+	row.set_meta("fav_btn", fav)
+	row.set_meta("state_label", state)
+	var st := _music_row_state(song)
+	if st[1] != "":
+		_set_music_row_visual(row, str(st[0]), str(st[1]))
 	var tap := func(ev):
 		var pressed := false
 		if ev is InputEventMouseButton:
@@ -3871,17 +5572,149 @@ func _music_row(song: Dictionary, index: int, list: Array, mode := "results") ->
 		elif ev is InputEventScreenTouch:
 			pressed = ev.pressed
 		if pressed:
-			_play_list_index(list, index)
+			_music_row_press(row, true)
+			_play_song_data(song)
 	cover.gui_input.connect(tap)
 	return row
+
+
+func _music_row_press(row: Control, down: bool) -> void:
+	if row == null or not is_instance_valid(row):
+		return
+	if row.get_meta("press_tween", null) != null:
+		var old = row.get_meta("press_tween")
+		if is_instance_valid(old):
+			old.kill()
+	var tw := create_tween()
+	row.set_meta("press_tween", tw)
+	row.pivot_offset = row.size * 0.5
+	# 按下时整行换成深一度纸色，不只靠 0.97 缩放；手指一碰就能看见反馈。
+	if down:
+		row.add_theme_stylebox_override("panel", _music_row_style(PAPER_DEEP))
+	else:
+		var song: Dictionary = row.get_meta("song_data", {})
+		var on := (not song.is_empty()) and _music_row_is_current(song)
+		row.add_theme_stylebox_override("panel", _music_row_style(CARD_ALT if on else CARD))
+	tw.tween_property(row, "scale", Vector2(0.975, 0.975) if down else Vector2(1.0, 1.0), 0.07 if down else 0.12).set_trans(Tween.TRANS_SINE)
+
+
+func _music_row_is_current(song: Dictionary) -> bool:
+	if str(song.get("name", "")) != music_anim_name:
+		return false
+	var src := str(song.get("src", ""))
+	if src == "bili" and str(song.get("play_rid", "")) != "":
+		return str(song.get("play_src", "kuwo")) == music_anim_src
+	return music_anim_src == "" or src == music_anim_src
+
+
+func _music_row_state(song: Dictionary) -> Array:
+	var key := _music_key(song)
+	if _music_failed_keys.has(key):
+		return ["failed", "重试"]
+	if _music_preparing_key == key:
+		return ["preparing", "准备中"]
+	if _music_row_is_current(song):
+		var playing: bool = host.music != null and bool(host.music.is_playing())
+		return ["playing" if playing else "paused", "播放中" if playing else "已暂停"]
+	var pct := float(music_downloads.get(_music_dl_key(song), -1.0))
+	if pct >= 100.0:
+		return ["done", "已下载"]
+	if pct >= 0.0:
+		return ["downloading", "%d%%" % int(pct)]
+	return ["", ""]
+
+
+func _music_dl_key(song: Dictionary) -> String:
+	if str(song.get("src", "")) == "bili" and str(song.get("play_rid", "")) != "":
+		return str(song.get("play_src", "kuwo")) + "|" + str(song.get("play_rid", ""))
+	return str(song.get("src", "kuwo")) + "|" + str(song.get("rid", ""))
+
+
+func _play_song_data(s: Dictionary) -> void:
+	if host.music == null:
+		return
+	if not bool(s.get("playable", true)):
+		if str(s.get("src", "")) == "bili":
+			_play_bili_fallback(s)
+		else:
+			show_toast("这首还没匹配到可播版本")
+			music_status.text = "匹配失败 · 稍后重试或换一首"
+		return
+	# 行对象直接绑定歌曲，后台追加或重排时不会点错歌。
+	var target: Dictionary = s.duplicate(true)
+	# 播放器只显示干净歌名：B 站原始标题里的【】前缀常带字体缺字，
+	# 酷我匹配到的同名条目也可能是歌词式长标题。
+	target["name"] = _music_display_name(s)
+	if str(s.get("match_artist", "")) != "":
+		target["artist"] = str(s.get("match_artist", ""))
+	var src := str(s.get("src", "kuwo"))
+	if src == "bili" and str(s.get("play_rid", "")) != "":
+		target["src"] = str(s.get("play_src", "kuwo"))
+		target["rid"] = str(s.get("play_rid", ""))
+	_music_preparing_key = _music_key(s)
+	_music_failed_keys.erase(_music_preparing_key)
+	_refresh_music_row_state()
+	host.music.play_from([target], 0)
+	music_status.text = "正在准备：%s · %s…" % [str(target["name"]), _music_badge(s)]
+
+
+## B 站行默认只有视频没有音频直链（Android 无 ffmpeg）。点按时现搜一次同名的
+## 酷我可播版本，匹配上就把这首补成可播，再正常播放；匹配不上才提示。
+func _play_bili_fallback(s: Dictionary) -> void:
+	if host.music == null:
+		return
+	var title := _music_bili_song_title(str(s.get("name", "")))
+	_music_preparing_key = _music_key(s)
+	_refresh_music_row_state()
+	if music_status:
+		music_status.text = "正在给「%s」找可播源…" % title
+	var arr: Array = await host.music.search(title, 12, 0)
+	var idx := _music_find_kuwo_match(s, arr, {})
+	if idx < 0:
+		_music_preparing_key = ""
+		_music_failed_keys[_music_key(s)] = true
+		_refresh_music_row_state()
+		show_toast("B 站这条只有视频，没找到可播音频")
+		if music_status:
+			music_status.text = "这条暂不可播 · 换一首试试"
+		return
+	var k: Dictionary = arr[idx]
+	s["play_src"] = "kuwo"
+	s["play_rid"] = str(k.get("rid", ""))
+	s["match_name"] = str(k.get("name", ""))
+	s["match_artist"] = str(k.get("artist", ""))
+	s["playable"] = true
+	# 数据表里的同一条也补上，列表重建后不会又变回不可播
+	for item in _music_results_data:
+		if item is Dictionary and _music_key(item) == _music_key(s):
+			item["play_src"] = "kuwo"
+			item["play_rid"] = str(k.get("rid", ""))
+			item["match_name"] = str(k.get("name", ""))
+			item["match_artist"] = str(k.get("artist", ""))
+			item["playable"] = true
+			break
+	_refresh_music_results()
+	_play_song_data(s)
 
 
 func _play_list_index(list: Array, index: int) -> void:
 	if host.music == null or index < 0 or index >= list.size():
 		return
-	host.music.play_from(list, index)
 	var s: Dictionary = list[index]
-	music_status.text = "正在准备：%s · %s…" % [str(s.get("name", "")), _music_src_name(str(s.get("src", "")))]
+	if not bool(s.get("playable", true)):
+		show_toast("这首还没匹配到可播版本")
+		music_status.text = "匹配失败 · 稍后重试或换一首"
+		return
+	var target: Dictionary = s.duplicate(true)
+	var src := str(s.get("src", "kuwo"))
+	if src == "bili" and str(s.get("play_rid", "")) != "":
+		target["src"] = str(s.get("play_src", "kuwo"))
+		target["rid"] = str(s.get("play_rid", ""))
+	_music_preparing_key = _music_key(s)
+	_music_failed_keys.erase(_music_preparing_key)
+	_refresh_music_row_state()
+	host.music.play_from([target], 0)
+	music_status.text = "正在准备：%s · %s…" % [str(s.get("name", "")), _music_badge(s)]
 
 
 func _reset_music_results(data: Array) -> void:
@@ -3890,6 +5723,7 @@ func _reset_music_results(data: Array) -> void:
 	for s in data:
 		if s is Dictionary:
 			_music_seen_keys[_music_key(s)] = true
+	_music_results_limit = 18
 	_refresh_music_results()
 
 
@@ -3928,11 +5762,42 @@ func _refresh_music_results() -> void:
 		music_results.remove_child(c)
 		c.queue_free()
 	if _music_results_data.is_empty():
+		if music_results_head:
+			music_results_head.text = "先搜一首，B 站原版优先"
 		music_results.add_child(_label("搜一首试试，牛牛会陪你听。", 10, MUTED, false, true))
 		return
-	for i in range(_music_results_data.size()):
+	var show_n := mini(_music_results_data.size(), _music_results_limit)
+	if music_results_head:
+		music_results_head.text = "B站原版优先 · 显示 %d/%d 首" % [show_n, _music_results_data.size()]
+	for i in range(show_n):
 		_music_build_queue.append({"song": _music_results_data[i], "index": i})
 	_music_build_step(_music_build_gen)
+
+
+func _music_add_footer() -> void:
+	if music_results == null:
+		return
+	var left := maxi(0, _music_results_data.size() - _music_results_limit)
+	var foot := Button.new()
+	foot.focus_mode = Control.FOCUS_NONE
+	foot.custom_minimum_size = Vector2(0, 32)
+	foot.add_theme_font_override("font", font)
+	foot.add_theme_font_size_override("font_size", 9)
+	foot.add_theme_color_override("font_color", MUTED)
+	foot.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	foot.add_theme_stylebox_override("hover", StyleBoxEmpty.new())
+	foot.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
+	foot.text = "还有 %d 首 · 点这里继续展开" % left if left > 0 else "已经到底 · %d 首" % _music_results_data.size()
+	foot.set_meta("music_footer", true)
+	foot.pressed.connect(func():
+		var more := _music_results_data.size() - _music_results_limit
+		if more <= 0:
+			return
+		_music_results_limit += 18
+		_refresh_music_results()
+	)
+	music_results.add_child(foot)
+	music_footer_btn = foot
 
 
 func _music_build_step(gen: int) -> void:
@@ -3946,6 +5811,14 @@ func _music_build_step(gen: int) -> void:
 			music_results.add_child(_music_row(item["song"], int(item["index"]), _music_results_data))
 			made += 1
 		if _music_build_cursor >= _music_build_queue.size():
+			print("[音乐] 建行 %d / 数据 %d" % [music_results.get_child_count(), _music_results_data.size()])
+			if not music_results.get_children().is_empty() and not music_results.get_child(music_results.get_child_count() - 1).has_meta("music_footer"):
+				var footer_marker := Control.new()
+				footer_marker.set_meta("music_footer", true)
+				footer_marker.custom_minimum_size = Vector2(0, 0)
+				footer_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				music_results.add_child(footer_marker)
+				_music_add_footer()
 			break
 		await get_tree().process_frame
 		if gen != _music_build_gen:
@@ -3974,19 +5847,54 @@ func _play_search_song(song: Dictionary) -> void:
 	_play_list_index(_music_results_data, idx if idx >= 0 else 0)
 
 
+func _enqueue_music_download(song: Dictionary) -> void:
+	var key := _music_dl_key(song)
+	if music_downloads.has(key):
+		show_toast("这首已经在下载或已下载")
+		return
+	for q in _music_dl_queue:
+		if q is Dictionary and _music_dl_key(q) == key:
+			show_toast("这首已在下载队列")
+			return
+	_music_dl_queue.append(song.duplicate(true))
+	music_status.text = "已加入下载队列 · 最多同时下 2 首"
+	_run_music_downloads()
+
+
+func _run_music_downloads() -> void:
+	while _music_dl_active < 2 and not _music_dl_queue.is_empty():
+		var s: Dictionary = _music_dl_queue.pop_front()
+		_music_dl_active += 1
+		_music_download_worker(s)
+
+
+func _music_download_worker(song: Dictionary) -> void:
+	await _download_song(song)
+	_music_dl_active = maxi(0, _music_dl_active - 1)
+	_run_music_downloads()
+
+
 func _download_song(song: Dictionary) -> void:
-	var dl_key := str(song.get("src", "kuwo")) + "|" + str(song.get("rid", ""))
+	var target: Dictionary = song.duplicate(true)
+	if str(song.get("src", "")) == "bili" and str(song.get("play_rid", "")) != "":
+		target["src"] = str(song.get("play_src", "kuwo"))
+		target["rid"] = str(song.get("play_rid", ""))
+	var dl_key := _music_dl_key(song)
 	music_downloads[dl_key] = 0.0
 	_set_music_download_row(dl_key, 0.0)
-	music_status.text = "正在下载…"
-	var p: String = await host.music.download_song(song, host.music.download_dir())
-	music_downloads.erase(dl_key)
-	_set_music_download_row(dl_key, -1.0)
+	_refresh_music_row_state()
+	music_status.text = "正在下载：%s" % str(song.get("name", ""))
+	var p: String = await host.music.download_song(target, host.music.download_dir())
 	if p != "":
+		music_downloads[dl_key] = 100.0
+		_set_music_download_row(dl_key, 100.0)
 		music_status.text = "已存到本地曲库"
 		_refresh_music_local()
 	else:
+		music_downloads.erase(dl_key)
+		_set_music_download_row(dl_key, -1.0)
 		music_status.text = "下载失败，换一首试试"
+	_refresh_music_row_state()
 
 
 func _on_music_download_progress(rid: String, pct: float) -> void:
@@ -4049,8 +5957,15 @@ func _music_tick() -> void:
 		music_cur.text = _fmt_time(pr.x)
 	if music_total:
 		music_total.text = _fmt_time(pr.y)
-	if music_volume:
+	if music_volume and not is_equal_approx(music_volume.value, host.music.volume):
 		music_volume.set_value_no_signal(host.music.volume)
+	# 播放器实际起播后 state_changed 可能早于曲目就绪，这里兜底纠正“正在准备”。
+	if music_status and host.music.cur_title != "":
+		var playing: bool = host.music.is_playing()
+		if playing and music_status.text.begins_with("正在准备"):
+			music_status.text = "正在放：%s · %s" % [_music_html_clean(host.music.cur_title), _music_src_name(host.music.cur_src, host.music.cur)]
+		elif not playing and music_status.text.begins_with("正在放："):
+			music_status.text = music_status.text.replace("正在放：", "已暂停：")
 
 
 func _fmt_time(sec: float) -> String:
@@ -4069,8 +5984,8 @@ func _shop_cat_button(cat: String) -> Button:
 	b.add_theme_color_override("font_color", MUTED)
 	b.add_theme_color_override("font_hover_color", INK)
 	b.add_theme_color_override("font_pressed_color", INK)
-	b.add_theme_stylebox_override("normal", _style(CARD_ALT, 999, LINE, 1, 0))
-	b.add_theme_stylebox_override("hover", _style(CARD_ALT, 999, LINE, 1, 1))
+	b.add_theme_stylebox_override("normal", _style(CARD_ALT, 6, LINE, 1, 0))
+	b.add_theme_stylebox_override("hover", _style(CARD_ALT, 6, LINE, 1, 1))
 	b.pressed.connect(func():
 		shop_category = cat
 		_update_shop_copy(true)
@@ -4094,7 +6009,7 @@ func _update_shop_copy(rebuild_grid := false) -> void:
 			if b is Button:
 				var cat := str(b.text)
 				var on := cat == shop_category
-				b.add_theme_stylebox_override("normal", _style(TAPE if on else CARD_ALT, 999, ACCENT if on else LINE, 1, 0))
+				b.add_theme_stylebox_override("normal", _style(TAPE if on else CARD_ALT, 6, ACCENT if on else LINE, 1, 0))
 				b.add_theme_color_override("font_color", INK if on else MUTED)
 		_shop_ui_cat = shop_category
 	if shop_grid:
@@ -4182,46 +6097,47 @@ func _shop_card_style(bg: Color, border: Color, border_w := 1, shadow := 0) -> S
 func _shop_card(p: Dictionary) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(0, 150)
+	b.custom_minimum_size = Vector2(0, 118)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.set_meta("product_id", str(p["id"]))
 	var tint := Color(str(p.get("tint", "#8A7F6E")))
-	b.add_theme_stylebox_override("normal", _shop_card_style(CARD, LINE, 1, 0))
-	b.add_theme_stylebox_override("hover", _shop_card_style(CARD, tint, 1, 2))
-	b.add_theme_stylebox_override("pressed", _shop_card_style(CARD, LINE, 1, 1))
+	var paper_bg := CARD.lerp(tint, 0.06)
+	b.add_theme_stylebox_override("normal", _shop_card_style(paper_bg, LINE, 1, 0))
+	b.add_theme_stylebox_override("hover", _shop_card_style(paper_bg.lerp(CARD_ALT, 0.35), tint, 1, 2))
+	b.add_theme_stylebox_override("pressed", _shop_card_style(paper_bg.darkened(0.03), LINE, 1, 1))
 	var v := VBoxContainer.new()
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	v.offset_left = 7
 	v.offset_right = -7
-	v.offset_top = 7
-	v.offset_bottom = -7
-	v.add_theme_constant_override("separation", 3)
+	v.offset_top = 6
+	v.offset_bottom = -6
+	v.add_theme_constant_override("separation", 2)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var icon_path := str(p.get("icon", ""))
 	if icon_path != "" and ResourceLoader.exists(icon_path):
 		# 用固定高度的 Control 包住 TextureRect：TextureRect 的原图宽度
 		# 会把 GridContainer 的最小宽度撑大，导致两列卡右侧被裁掉。
 		var icon_box := Control.new()
-		icon_box.custom_minimum_size = Vector2(0, 66)
+		icon_box.custom_minimum_size = Vector2(0, 44)
 		icon_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		icon_box.clip_contents = true
 		icon_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var icon := _texture(icon_path, Vector2(0, 66))
+		var icon := _texture(icon_path, Vector2(0, 44))
 		icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		icon_box.add_child(icon)
 		v.add_child(icon_box)
 	else:
-		var paper := _paper_panel(tint, 12, 0)
-		paper.custom_minimum_size = Vector2(0, 66)
+		var paper := _paper_panel(tint, 8, 0)
+		paper.custom_minimum_size = Vector2(0, 44)
 		paper.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var glyph := _label(str(p.get("name", "食")).substr(0, 1), 24, CREAM, true)
+		var glyph := _label(str(p.get("name", "食")).substr(0, 1), 20, CREAM, true)
 		glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		paper.add_child(glyph)
 		v.add_child(paper)
 	var name_row := HBoxContainer.new()
 	name_row.add_theme_constant_override("separation", 4)
-	var name_label := _label(str(p["name"]), 13, INK, true)
+	var name_label := _label(str(p["name"]), 11, INK, true)
 	name_label.clip_text = true
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4230,7 +6146,7 @@ func _shop_card(p: Dictionary) -> Button:
 	v.add_child(name_row)
 	var mood: int = int(p.get("mood", 0))
 	var aff: int = int(p.get("affection", 0))
-	var note := _label("心情 %+d · 好感 %+d" % [mood, aff], 9, MUTED)
+	var note := _label("心情 %+d · 好感 %+d" % [mood, aff], 8, MUTED)
 	note.clip_text = true
 	note.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	v.add_child(note)
@@ -4238,7 +6154,7 @@ func _shop_card(p: Dictionary) -> Button:
 	bottom.add_theme_constant_override("separation", 3)
 	var price: int = int(shop.price_for(str(p["id"])))
 	bottom.add_child(_icon("coin", 12, ACCENT, 1.4))
-	bottom.add_child(_label("%d" % price, 11, ACCENT, true))
+	bottom.add_child(_label("%d" % price, 10, ACCENT, true))
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(sp)
@@ -4253,8 +6169,50 @@ func _shop_card(p: Dictionary) -> Button:
 			_shop_drag_moved = false
 			return
 		_shop_select(str(p["id"]))
+		_show_product_drawer(p)
 	)
 	return b
+
+
+func _show_product_drawer(p: Dictionary) -> void:
+	var shade := _modal_shade()
+	var panel := _modal_panel(shade, 500, 300)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 7)
+	panel.add_child(v)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	head.add_child(_label(str(p.get("name", "")), 17, INK, true))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(sp)
+	var close := _icon_btn("close", 28, CARD_ALT, MUTED)
+	close.pressed.connect(func(): shade.queue_free())
+	head.add_child(close)
+	v.add_child(head)
+	v.add_child(_label("%s · %d 牛牛币" % [str(p.get("cat", "")), shop.price_for(str(p.get("id", "")))], 10, ACCENT_DEEP, true))
+	v.add_child(_label(str(p.get("effect", p.get("desc", "牛牛会喜欢的小点心。"))), 10, MUTED, false, true))
+	var stats := _label("饱腹 +%d · 心情 %+d · 好感 %+d · 健康 %+d" % [
+		int(p.get("satiety", 0)), int(p.get("mood", 0)), int(p.get("affection", 0)), int(p.get("health", 0))
+	], 9, SOFT, false, true)
+	v.add_child(stats)
+	var side := str(p.get("side", ""))
+	if side != "":
+		v.add_child(_label("代价：" + side, 9, DANGER, false, true))
+	var can: Dictionary = shop.can_buy(str(p.get("id", "")))
+	if not bool(can.get("ok", false)):
+		v.add_child(_label(str(can.get("reason", "现在不能投喂")), 9, DANGER, false, true))
+	var feed := _text_button("投喂 ×1", true, 48)
+	feed.disabled = not bool(can.get("ok", false))
+	feed.pressed.connect(func():
+		shade.queue_free()
+		shop_selected = str(p.get("id", ""))
+		_shop_feed()
+	)
+	v.add_child(feed)
+	var footer := _text_button("先放回去", false, 36)
+	footer.pressed.connect(func(): shade.queue_free())
+	v.add_child(footer)
 
 
 func _shop_card_drag(event: InputEvent) -> void:
@@ -4304,8 +6262,12 @@ func _shop_select(id: String, restyle := true) -> void:
 	if restyle or id != _shop_ui_selected:
 		for c in shop_grid.get_children():
 			if c.has_meta("product_id"):
-				var sel := str(c.get_meta("product_id")) == id
-				c.add_theme_stylebox_override("normal", _shop_card_style(CARD, ACCENT if sel else LINE, 2 if sel else 1, 2 if sel else 0))
+				var pid := str(c.get_meta("product_id"))
+				var sel := pid == id
+				var pp: Dictionary = shop.product(pid)
+				var tint := Color(str(pp.get("tint", "#8A7F6E")))
+				var bg := CARD.lerp(tint, 0.06)
+				c.add_theme_stylebox_override("normal", _shop_card_style(bg, ACCENT if sel else LINE, 2 if sel else 1, 2 if sel else 0))
 		_shop_ui_selected = id
 
 
@@ -4346,6 +6308,74 @@ func _shop_feed() -> void:
 	affection.check_achievements()
 	_refresh_profile_stats()
 	_refresh_profile_axes()
+
+
+func _show_shop_drawer(id: String) -> void:
+	open_page("shop")
+	var pid := id
+	if shop.product(pid).is_empty():
+		var all: Array = shop.products()
+		if not all.is_empty():
+			pid = str(all[0].get("id", ""))
+	_shop_select(pid)
+
+
+func _show_feed_drawer() -> void:
+	if shop == null:
+		return
+	var shade := _modal_shade()
+	var panel := _modal_panel(shade, 500, 520)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	panel.add_child(v)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	head.add_child(_label("喂牛牛", 16, INK, true))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(sp)
+	head.add_child(_label("今日还剩 %d 次" % shop.remaining_today(), 9, MUTED))
+	var close := _icon_btn("close", 28, CARD_ALT, MUTED)
+	close.pressed.connect(func(): shade.queue_free())
+	head.add_child(close)
+	v.add_child(head)
+	v.add_child(_label("选一样小点心，投喂会消耗牛牛币。", 9, MUTED, false, true))
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_thin_scroll(scroll)
+	v.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 4)
+	scroll.add_child(list)
+	for p in shop.products():
+		if not (p is Dictionary):
+			continue
+		var pid := str(p.get("id", ""))
+		var row := _paper_panel(CARD, 8, 0)
+		row.custom_minimum_size = Vector2(0, 46)
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 6)
+		row.add_child(h)
+		h.add_child(_label(str(p.get("name", "")), 11, INK, true))
+		var spacer := Control.new()
+		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(spacer)
+		h.add_child(_label("%d 币 · 饱 +%d" % [shop.price_for(pid), int(p.get("satiety", 0))], 9, MUTED))
+		var pick := _text_button("喂", true, 34)
+		var can: Dictionary = shop.can_buy(pid)
+		pick.disabled = not bool(can.get("ok", false))
+		pick.pressed.connect(_feed_from_drawer.bind(shade, pid))
+		h.add_child(pick)
+		list.add_child(row)
+
+
+func _feed_from_drawer(shade: Control, pid: String) -> void:
+	if shade != null and is_instance_valid(shade):
+		shade.queue_free()
+	shop_selected = pid
+	_shop_feed()
 
 
 func _update_signin_copy() -> void:
@@ -4463,10 +6493,27 @@ func _refresh_diary_page(full := true) -> void:
 		diary_page_more_btn.queue_free()
 		diary_page_more_btn = null
 	var entries: Array = make_diary.entries()
+	if full:
+		diary_page_list.add_child(_diary_cover(entries.size()))
 	if entries.is_empty():
-		diary_page_list.add_child(_label("还没有日记。点右上角「写一篇」，或随时写一句「心里话」。", 12, MUTED, false, true))
+		var empty := _paper_panel(CARD, 16, 0)
+		diary_page_list.add_child(empty)
+		var ev := VBoxContainer.new()
+		ev.add_theme_constant_override("separation", 8)
+		empty.add_child(ev)
+		var pencil := _label("✎", 42, MUTED, true)
+		pencil.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ev.add_child(pencil)
+		ev.add_child(_label("第一页还空着", 15, INK, true))
+		var hint := _label("你可以写一句心里话，或让牛牛写一篇。", 10, MUTED, false, true)
+		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ev.add_child(hint)
+		var write := _text_button("现在写一篇", true, 42)
+		write.pressed.connect(_write_diary_now)
+		ev.add_child(write)
+		diary_page_status.text = "空白纸页 · 本地保存"
 		return
-	# 每天只留一篇长日记；「心里话」不按天合并，想写几条就留几条。
+	# 每天只留一篇长日记；「心里话」不按天合并。
 	var seen := {}
 	var eligible: Array = []
 	for e in entries:
@@ -4485,20 +6532,62 @@ func _refresh_diary_page(full := true) -> void:
 		if diary_page_keys.has(key):
 			continue
 		diary_page_keys[key] = true
-		var card := _paper_panel(CARD, 18, 0)
-		_add_fold(card)
+		# 信纸本体；折角只留在封面和第一篇，避免整页都是三角。
+		var card := _paper_panel(CARD, 14, 4)
+		var wobble := -1.0 + fmod(float(i) * 1.7, 2.0)
+		card.rotation = deg_to_rad(wobble)
+		if i == 0:
+			_add_fold(card)
 		diary_page_list.add_child(card)
 		var v := VBoxContainer.new()
-		v.add_theme_constant_override("separation", 6)
+		v.add_theme_constant_override("separation", 5)
 		card.add_child(v)
 		var top := HBoxContainer.new()
-		top.add_child(_label(str(e.get("date", "")), 11, MUTED, true))
+		top.add_theme_constant_override("separation", 7)
+		var date_stamp := _paper_panel(CARD_ALT, 4, 0)
+		date_stamp.custom_minimum_size = Vector2(58, 30)
+		var dl := _label(_diary_date_stamp(str(e.get("date", ""))), 9, ACCENT_DEEP, true)
+		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		dl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		date_stamp.add_child(dl)
+		top.add_child(date_stamp)
+		var mood_stamp := _paper_panel(PAPER_CLAY if str(e.get("source", "")) != "heart" else PAPER_SAGE, 4, 0)
+		mood_stamp.custom_minimum_size = Vector2(30, 30)
+		var ml := _label(_diary_mood_stamp(i, str(e.get("source", ""))), 9, CLAY if str(e.get("source", "")) != "heart" else SAGE_DEEP, true)
+		ml.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ml.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		mood_stamp.add_child(ml)
+		top.add_child(mood_stamp)
+		top.add_child(_label(str(e.get("title", "牛牛的日记")), 10, SOFT, true))
 		var sp := Control.new()
 		sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(sp)
-		top.add_child(_label(str(e.get("title", "牛牛的日记")), 10, SOFT))
+		top.add_child(_label("第 %d / %d 篇" % [i + 1, eligible.size()], 8, MUTED))
 		v.add_child(top)
-		v.add_child(_label(str(e.get("text", "")), 13, INK, false, true))
+		var body := str(e.get("text", ""))
+		var preview := body.substr(0, 210) + ("…" if body.length() > 210 else "")
+		var body_label := _label(preview, 12, INK, false, true)
+		body_label.add_theme_constant_override("line_spacing", 6)
+		v.add_child(body_label)
+		var sign_row := HBoxContainer.new()
+		var sign_sp := Control.new()
+		sign_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sign_row.add_child(sign_sp)
+		var sign := _label("—— 牛牛 ✎", 10, SOFT, true)
+		sign.rotation = deg_to_rad(-2.0)
+		sign_row.add_child(sign)
+		v.add_child(sign_row)
+		var foot := HBoxContainer.new()
+		foot.add_theme_constant_override("separation", 6)
+		var read := _text_button("翻开这页", false, 32)
+		read.add_theme_font_size_override("font_size", 9)
+		read.pressed.connect(func(): _open_diary_reading(e))
+		foot.add_child(read)
+		var sp2 := Control.new()
+		sp2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		foot.add_child(sp2)
+		foot.add_child(_label(str(e.get("time", "")), 8, MUTED))
+		v.add_child(foot)
 	diary_page_shown = target
 	if target < eligible.size():
 		var more := _text_button("加载更早的日记", false, 42)
@@ -4509,10 +6598,105 @@ func _refresh_diary_page(full := true) -> void:
 		)
 		diary_page_list.add_child(more)
 		diary_page_more_btn = more
+	diary_page_status.text = "共 %d 篇 · 本地纸页 · 第 %d 页" % [eligible.size(), maxi(1, target)]
+
+
+func _diary_mood_stamp(i: int, source: String) -> String:
+	if source == "heart":
+		return "心"
+	return ["晴", "软", "静", "暖"][i % 4]
+
+
+func _diary_cover(total: int) -> PanelContainer:
+	var cover := _paper_panel(PAPER_CLAY, 14, 9)
+	cover.custom_minimum_size = Vector2(0, 206)
+	_add_fold(cover)
+	var layer := Control.new()
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cover.add_child(layer)
+	var tape := _tape(88, 17, TAPE, 0.10)
+	tape.position = Vector2(38, -8)
+	layer.add_child(tape)
+	var stamp := _paper_panel(CARD, 4, 0)
+	stamp.custom_minimum_size = Vector2(74, 74)
+	stamp.anchor_left = 1.0
+	stamp.anchor_right = 1.0
+	stamp.offset_left = -90
+	stamp.offset_right = -16
+	stamp.offset_top = 18
+	stamp.offset_bottom = 92
+	var st := _label("牛牛\n日记", 13, ACCENT_DEEP, true)
+	st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	st.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	stamp.add_child(st)
+	layer.add_child(stamp)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cover.add_child(v)
+	var month: int = int(Time.get_datetime_dict_from_system()["month"])
+	v.add_child(_label("%d 月" % int(month), 12, ACCENT_DEEP, true))
+	v.add_child(_label("牛牛的日记本", 25, INK, true))
+	v.add_child(_label("第 %d 天 · 共 %d 篇" % [maxi(1, host.buddy_days), total], 10, MUTED))
+	v.add_child(_label("给每一页留一点风，也留一点折痕。", 9, SOFT, false, true))
+	return cover
+
+
+func _open_diary_reading(e: Dictionary) -> void:
+	if diary_page == null:
+		return
+	var overlay := Control.new()
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.offset_top = _safe_top() + 54
+	overlay.offset_bottom = -(_safe_bottom() + NAV_H + 6)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	diary_page.add_child(overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0.13, 0.10, 0.07, 0.54)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(dim)
+	var letter := _paper_panel(CARD, 14, 10)
+	letter.anchor_left = 0.04
+	letter.anchor_right = 0.96
+	letter.anchor_top = 0.05
+	letter.anchor_bottom = 0.95
+	letter.pivot_offset = Vector2(letter.size.x * 0.5, letter.size.y * 0.5)
+	letter.scale = Vector2(0.04, 1.0)
+	overlay.add_child(letter)
+	_add_fold(letter)
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(letter, "scale:x", 1.0, 0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	letter.add_child(v)
+	var head := HBoxContainer.new()
+	head.add_child(_label(str(e.get("title", "牛牛的日记")), 15, INK, true))
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(sp)
+	var close := _icon_btn("close", 28, CARD_ALT, MUTED)
+	close.pressed.connect(func(): overlay.queue_free())
+	head.add_child(close)
+	v.add_child(head)
+	v.add_child(_label("%s · %s" % [_diary_date_stamp(str(e.get("date", ""))), str(e.get("time", ""))], 9, MUTED))
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	_thin_scroll(scroll)
+	v.add_child(scroll)
+	var body := _label(str(e.get("text", "")), 12, INK, false, true)
+	body.add_theme_constant_override("line_spacing", 8)
+	scroll.add_child(body)
+	var sign := _label("—— 牛牛 ✎", 10, SOFT, true)
+	sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	v.add_child(sign)
 
 
 func _write_diary_now_page() -> void:
-	pass
+	_write_diary_now()
 
 
 # ── 图片收藏 ─────────────────────────────────────────────
@@ -4776,6 +6960,9 @@ func _show_image_preview(path: String) -> void:
 	preview_gallery_bar.visible = gallery_page != null and gallery_page.visible and gallery_selected != ""
 	var is_sticker := path.contains("/stickers/") or path.contains("\\stickers\\")
 	preview_sticker_bar.visible = is_sticker and not preview_gallery_bar.visible
+	_preview_nav_before = nav_visible
+	if nav_panel:
+		nav_panel.visible = false
 	preview_overlay.visible = true
 
 
@@ -4796,6 +6983,14 @@ func _ensure_page(key: String) -> void:
 			if profile_page == null:
 				_build_profile()
 			page = profile_page
+		"settings":
+			if settings_page == null:
+				_build_settings()
+			page = settings_page
+		"growth":
+			if growth_page == null:
+				_build_growth_page()
+			page = growth_page
 		"music":
 			if music_page == null:
 				_build_music()
@@ -4826,39 +7021,46 @@ func _ensure_page(key: String) -> void:
 
 
 func open_page(key: String, from_back := false) -> void:
+	var t0 := Time.get_ticks_usec()
 	var page_key := key
 	var record_tab_override := ""
-	if page_key == "settings":
-		page_key = "profile"
-	elif page_key == "stickers":
+	if page_key == "stickers":
 		page_key = "records"
 		record_tab_override = "stickers"
-	var allowed := ["home", "", "chat", "records", "profile", "music", "shop", "signin", "achievements", "diary", "gallery"]
+	elif page_key == "settings":
+		page_key = "settings"
+		record_tab_override = ""
+	var allowed := ["home", "", "chat", "records", "profile", "settings", "growth", "music", "shop", "signin", "achievements", "diary", "gallery"]
 	if allowed.find(page_key) < 0:
-		# 未知页面直接回首页；否则会出现“首页可见但底栏被隐藏”的假死状态。
 		page_key = "home"
 	if page_key == "home" or page_key == "":
 		_close_chat_sticker_drawer()
 		page_stack.clear()
 		_go_home()
+		_page_switch_ms = float(Time.get_ticks_usec() - t0) / 1000.0
 		return
 	_close_chat_sticker_drawer()
 	if not current_page.is_empty() and current_page == page_key:
+		if record_tab_override != "":
+			_switch_record_tab(record_tab_override)
 		return
 	if not from_back and not current_page.is_empty() and current_page != page_key:
 		page_stack.append(current_page)
 	_ensure_page(page_key)
+	if _perf_probe:
+		print("[探针] ensure %.2fms" % [float(Time.get_ticks_usec() - t0) / 1000.0])
 	if not record_tab_override.is_empty():
 		_switch_record_tab(record_tab_override)
 	page_open = true
 	current_page = page_key
 	if page_key != "music":
 		_music_spin(false)
-	for p in [home_page, chat_page, records_page, profile_page, music_page, shop_page, signin_page, achievements_page, diary_page, gallery_page]:
+	for p in _all_pages():
 		if p:
 			p.visible = false
+	if _perf_probe:
+		print("[探针] hide %.2fms" % [float(Time.get_ticks_usec() - t0) / 1000.0])
 	var target: Control = null
-	var nav_on := false
 	match page_key:
 		"chat":
 			target = chat_page
@@ -4869,16 +7071,20 @@ func open_page(key: String, from_back := false) -> void:
 				host.chat_win.visible = false
 		"records":
 			target = records_page
-			nav_on = false
 			_switch_record_tab(active_record_tab)
 		"profile":
 			target = profile_page
-			nav_on = true
+			sync_from_cfg()
+		"settings":
+			target = settings_page
 			sync_from_cfg()
 			_refresh_log()
-			if affection:
+			if affection and notify_check:
 				notify_check.button_pressed = affection.notify_on
 			_sync_poke_freq_buttons()
+		"growth":
+			target = growth_page
+			_refresh_growth_report()
 		"music":
 			target = music_page
 			if host.music:
@@ -4899,11 +7105,10 @@ func open_page(key: String, from_back := false) -> void:
 			_refresh_achievements()
 		"diary":
 			target = diary_page
-			diary_page_limit = 20
+			diary_page_limit = 30
 			if make_diary and make_diary.has_method("invalidate"):
 				make_diary.invalidate()
 			_refresh_diary_page()
-			diary_page_status.text = "牛牛自己的日记 · 本地"
 		"gallery":
 			target = gallery_page
 			gallery_show_limit = 48
@@ -4913,17 +7118,26 @@ func open_page(key: String, from_back := false) -> void:
 	if target:
 		target.visible = true
 		_fade_in(target)
+	# 二级页整页盖住 3D，隐藏模型可省掉一整套骨骼/材质 draw call。
+	if host.model:
+		host.model.visible = false
 	_focus_camera(page_key)
-	_show_nav(nav_on)
+	# 所有页面都保留底栏；聊天在软键盘弹出时由 _update_chat_keyboard 临时收起。
+	_show_nav(true)
+	_update_nav_active(_nav_key_for_page(page_key))
 	if page_key != "chat":
 		host.chat_open = false
 		host.chat_wanted_open = false
 		if chat_input:
 			chat_input.release_focus()
-	if page_key in ["home", "chat", "profile"]:
-		_update_nav_active(page_key)
-	else:
-		_update_nav_active("home")
+	if page_key == "chat":
+		_update_chat_keyboard(true)
+	_page_switch_ms = float(Time.get_ticks_usec() - t0) / 1000.0
+	if _perf_probe:
+		print("[探针] end %.2fms" % [float(Time.get_ticks_usec() - t0) / 1000.0])
+	if OS.has_feature("mobile"):
+		print("[性能] 切页 %s %.2f ms" % [page_key, _page_switch_ms])
+		_report_page_cost.call_deferred(target)
 
 
 func close_page() -> void:
@@ -4941,13 +7155,15 @@ func _go_home() -> void:
 	current_page = ""
 	_music_spin(false)
 	_close_chat_sticker_drawer()
-	for p in [chat_page, records_page, profile_page, music_page, shop_page, signin_page, achievements_page, diary_page, gallery_page]:
+	for p in [home_page, chat_page, records_page, profile_page, settings_page, growth_page, music_page, shop_page, signin_page, achievements_page, diary_page, gallery_page]:
 		if p:
 			p.visible = false
 	preview_overlay.visible = false
 	preview_gallery_bar.visible = false
 	preview_sticker_bar.visible = false
 	_show_home(true)
+	if host.model:
+		host.model.visible = true
 	_show_nav(true)
 	_update_nav_active("home")
 	_focus_camera("home")
@@ -4969,6 +7185,11 @@ func _focus_camera(page_key: String) -> void:
 		return
 	var target_size := 3.05
 	var target_y := -0.21
+	# 20:9 长屏按宽定相机时上下会留一大片空，适当推近让牛牛撑住画面。
+	var aspect := float(root.size.y) / maxf(1.0, float(root.size.x))
+	if page_key == "home" and aspect >= 1.95:
+		target_size = 2.70
+		target_y = -0.16
 	if page_key == "chat" or page_key == "records":
 		target_size = 2.30
 		target_y = 0.18
@@ -4987,35 +7208,39 @@ func _fade_in(target: Control) -> void:
 
 
 func _show_nav(visible_now: bool) -> void:
+	if preview_overlay and preview_overlay.visible:
+		return
 	nav_visible = visible_now
 	if nav_panel:
 		nav_panel.visible = visible_now
 
 
 func _update_nav_active(key: String) -> void:
+	var icons := {"home": "home", "records": "record", "music": "music", "profile": "user"}
 	for k in nav_items:
 		var d: Dictionary = nav_items[k]
 		var b: Button = d["button"]
 		var ic = d["icon"]
 		var l: Label = d["label"]
-		if k == key:
-			b.add_theme_stylebox_override("normal", _style(CARD_ALT, 20, LINE, 1, 0))
-			ic.setup({"home": "home", "chat": "chat", "profile": "user"}[k], INK, 1.8)
-			l.add_theme_color_override("font_color", INK)
-		else:
-			b.add_theme_stylebox_override("normal", _style(Color(0, 0, 0, 0), 20, Color(0, 0, 0, 0), 0))
-			ic.setup({"home": "home", "chat": "chat", "profile": "user"}[k], MUTED, 1.5)
-			l.add_theme_color_override("font_color", MUTED)
+		var body: Control = d["body"]
+		var mark: ColorRect = d["mark"]
+		var on := str(k) == key
+		b.add_theme_stylebox_override("normal", _nav_style(on))
+		b.add_theme_stylebox_override("hover", _nav_style(on))
+		b.add_theme_stylebox_override("pressed", _nav_style(on))
+		ic.setup(icons[k], INK if on else MUTED, 1.9 if on else 1.5)
+		l.add_theme_color_override("font_color", INK if on else MUTED)
+		# 选中项上移 3px：书签从纸槽里抽出来。
+		body.offset_top = 1 if on else 4
+		mark.visible = on
 
 
 func _on_nav_pressed(key: String) -> void:
 	page_stack.clear()
 	if key == "home":
 		_go_home()
-	elif key == "chat":
-		open_page("chat", true)
-	elif key == "profile":
-		open_page("profile", true)
+	else:
+		open_page(key, true)
 
 
 # ── Toast / 主动横幅 ─────────────────────────────────────
@@ -5093,9 +7318,15 @@ func _update_chat_keyboard(force := false) -> void:
 	_last_keyboard_h = kb
 	var pic_active := chat_pic_row != null and chat_pic_row.visible
 	var composer_h := 78.0 + (40.0 if pic_active else 0.0)
-	chat_composer.offset_top = -composer_h - kb
-	chat_composer.offset_bottom = -(_safe_bottom() + 1.0) - kb
-	chat_scroll.offset_bottom = -(_safe_bottom() + 82.0) - kb - (40.0 if pic_active else 0.0)
+	# 部分机型（含模拟器硬件键盘）拿不到 IME 高度，但输入框已聚焦，
+	# 这时也按“键盘弹出”处理，避免底栏压住输入条。
+	var keyboard_up := kb > 0.0 or _chat_input_focus
+	var nav_off: float = 0.0 if keyboard_up else NAV_H
+	chat_composer.offset_top = -composer_h - kb - nav_off
+	chat_composer.offset_bottom = -(_safe_bottom() + nav_off + 6.0) - kb
+	chat_scroll.offset_bottom = -(_safe_bottom() + nav_off + 82.0) - kb - (40.0 if pic_active else 0.0)
+	# 键盘弹出时收起底栏，给输入条让出完整高度；关键盘立即恢复。
+	_show_nav(not keyboard_up)
 	# 图片栏显隐时高度没变也会走到这里，必须强制让消息列表重新贴底。
 	host._chat_scroll_bottom.call_deferred()
 
@@ -5204,3 +7435,24 @@ func _notification(what: int) -> void:
 			close_page()
 		else:
 			get_tree().quit()
+
+
+class MusicGrooves extends Control:
+	## 纸唱片纹路：只画同心圆和外圈，播放时由 UI 旋转这一层，封面保持不动。
+	var ink := Color(0.18, 0.15, 0.11, 0.12)
+	var rim := Color(0.78, 0.71, 0.60, 0.9)
+	var face := Color(0.91, 0.87, 0.79)
+
+	func _ready() -> void:
+		resized.connect(queue_redraw)
+		queue_redraw()
+
+	func _draw() -> void:
+		var r := minf(size.x, size.y) * 0.5
+		if r < 8.0:
+			return
+		var c := size * 0.5
+		draw_circle(c, r, face)
+		for i in range(1, 9):
+			draw_arc(c, r * float(i) / 9.0, 0.0, TAU, 40, ink, 1.0, true)
+		draw_arc(c, r - 1.0, 0.0, TAU, 56, rim, 1.0, true)

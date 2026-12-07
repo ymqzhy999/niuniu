@@ -17,3 +17,9 @@
 
 # 本地真实 API Key，禁止入库
 /assets/default_keys.cfg
+
+# 第三方音乐插件参考包（含 node_modules，不入库）
+/MusicFree音乐搜索插件/
+
+# Word 临时锁文件
+/docs/~$*.docx

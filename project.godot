@@ -10,6 +10,8 @@ config_version=5
 
 [application]
 
+run/max_fps=60
+
 boot_splash/bg_color=Color(0.968627, 0.956863, 0.933333, 1)
 boot_splash/image="res://assets/paper/splash.png"
 boot_splash/fullsize=true
@@ -48,3 +50,8 @@ environment/defaults/default_clear_color=Color(0.968627, 0.956863, 0.933333, 1)
 viewport/transparent_background=false
 renderer/rendering_method="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
+rendering/anti_aliasing/quality/msaa_3d=0
+rendering/anti_aliasing/quality/msaa_2d=0
+rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality=0
+rendering/lights_and_shadows/directional_shadow/size=0
+rendering/scaling_3d/scale=0.85

@@ -1,6 +1,6 @@
 extends RefCounted
 
-## 牛牛食物库：24 种食物，按 7 类分。
+## 牛牛食物库：24 种常规 + 6 种新品，共 30 种，按 7 类分。
 ## 即时属性（饱腹/心情/好感）喂完立刻结算；糖分、热量、健康、体型走 growth 的日结算。
 ## 字段说明：
 ## satiety/mood/affection 即时；kcal 热量；sugar 糖分(g)；protein 蛋白质(g)；
@@ -35,6 +35,12 @@ const FOODS := [
 	{"id":"clover","name":"幸运四叶草","cat":"特殊","price":150,"satiety":0,"mood":20,"affection":30,"kcal":0,"sugar":0,"protein":0,"vitamins":0,"health":1,"side":"","tag":"关系升温","desc":"据说吃到的人，会更容易被想念。","icon":"res://assets/paper/clover.png","emoji":"🍀","energy":0,"stress":-4,"immune":0,"security":6,"knowledge":1,"effect":"幸运","tint":"#A8C5A2"},
 	{"id":"cake","name":"生日蛋糕","cat":"特殊","price":300,"satiety":25,"mood":35,"affection":50,"kcal":400,"sugar":28,"protein":4,"vitamins":1,"health":-2,"side":"嗜甜","tag":"生日半价","desc":"蜡烛点起来的时候，它会安静三秒。","icon":"res://assets/paper/cake.png","emoji":"🎂","energy":12,"stress":-3,"immune":-3,"security":2,"knowledge":0,"effect":"仪式感","tint":"#E8B98A"},
 	{"id":"mystery","name":"神秘盲盒饭","cat":"特殊","price":100,"satiety":0,"mood":0,"affection":0,"kcal":200,"sugar":0,"protein":4,"vitamins":2,"health":0,"side":"随机","tag":"随机惊喜","desc":"打开之前，谁也不知道里面是什么。","icon":"res://assets/paper/mystery_box.png","emoji":"🎁","energy":5,"stress":-1,"immune":0,"security":1,"knowledge":1,"effect":"开盲盒","tint":"#93AFC4"},
+	{"id":"honey_pancake","name":"蜂蜜松饼","cat":"主食","price":12,"satiety":14,"mood":8,"affection":5,"kcal":120,"sugar":7,"protein":3,"vitamins":1,"health":0,"side":"嗜甜弱","tag":"蜂蜜香","desc":"小圆饼叠在一起，淋一点蜂蜜。","icon":"","emoji":"🥞","energy":4,"stress":-1,"immune":0,"security":0,"knowledge":0,"effect":"甜甜的早餐","tint":"#D9B98C"},
+	{"id":"strawberry_shake","name":"草莓奶昔","cat":"饮品","price":18,"satiety":8,"mood":10,"affection":6,"kcal":110,"sugar":9,"protein":3,"vitamins":2,"health":0,"side":"嗜甜弱","tag":"粉粉的","desc":"吸管插在纸杯里，喝一口会晃脚。","icon":"","emoji":"🥤","energy":3,"stress":-1,"immune":1,"security":1,"knowledge":0,"effect":"心情变软","tint":"#D98E96"},
+	{"id":"seaweed_riceball","name":"海苔饭团","cat":"主食","price":15,"satiety":20,"mood":6,"affection":5,"kcal":150,"sugar":1,"protein":4,"vitamins":1,"health":1,"side":"","tag":"咸香","desc":"海苔包住米饭，方便牛牛捧着吃。","icon":"","emoji":"🍙","energy":4,"stress":0,"immune":1,"security":0,"knowledge":0,"effect":"扛饿","tint":"#8A9A7A"},
+	{"id":"caramel_pudding","name":"焦糖布丁","cat":"甜食","price":22,"satiety":10,"mood":12,"affection":7,"kcal":130,"sugar":11,"protein":2,"vitamins":1,"health":0,"side":"嗜甜","tag":"抖一抖","desc":"勺子敲上去，布丁会轻轻晃。","icon":"","emoji":"🍮","energy":3,"stress":-2,"immune":0,"security":1,"knowledge":0,"effect":"软乎乎","tint":"#C9A06A"},
+	{"id":"carrot_cake","name":"胡萝卜蛋糕","cat":"甜食","price":26,"satiety":12,"mood":10,"affection":7,"kcal":160,"sugar":9,"protein":3,"vitamins":2,"health":1,"side":"嗜甜弱","tag":"烤得松软","desc":"有胡萝卜丝，但牛牛没发现。","icon":"","emoji":"🍰","energy":4,"stress":-1,"immune":1,"security":0,"knowledge":0,"effect":"藏起来的蔬菜","tint":"#E0A06F"},
+	{"id":"green_apple","name":"青苹果","cat":"蔬果","price":8,"satiety":8,"mood":5,"affection":4,"kcal":70,"sugar":6,"protein":1,"vitamins":3,"health":2,"side":"","tag":"酸脆","desc":"小小一颗，口袋里刚好放得下。","icon":"","emoji":"🍏","energy":2,"stress":0,"immune":2,"security":0,"knowledge":0,"effect":"脆生生","tint":"#A8C5A2"},
 ]
 
 
