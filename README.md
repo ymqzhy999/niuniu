@@ -8,14 +8,14 @@
 - 当前构建：`build/niuniu.apk`（v4.2.1「音乐页体验重做版」）
 - 交付副本：`build/牛牛伴生版_v4.2.1.apk`
 - 版本：versionCode 14 / versionName 4.2.1
-- APK：117,035,726 bytes，SHA256 `AEF2CC9BEF8FA502637C056F3AE04996AB924B038C415B40D5A732847CF32E82`
+- APK：117,035,726 bytes，SHA256 `846B158CA28389B0C2C916286D59229B2B386564E19C49058240C14CD87E6026`
 - 数据保留：`package/retain_data_on_uninstall=true`，更新同包名 + 同签名会保留 `user://data/`；卸载时 Android 10+ 会提供“保留应用数据”选项
 - 设计分辨率：540×960，竖屏，`canvas_items` + `expand`
 - 渲染：GL Compatibility，保证模拟器和中低端手机能跑
 
 > ⚠️ 构建说明：按用户要求，`assets/default_keys.cfg` 已打进 APK，用于首次启动自动填 Key；这意味着 APK 里能提取到 Key。**仅限自用，不要公开发布或发给别人**。若要公开分发，先清空 seed 文件并改成让用户自己填 Key。
 >
-> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。本地已生成 `build/niuniu-v4.2.1-nokey.apk` 并清空 `api_key` / `agnes_key`，117,035,726 bytes，SHA256 `841BD760E927DA4661F030E4345AA0B790AE7F65C7A097BA830465AD07C5C4D3`；安装后需在设置里填 Key。本地自用完整版是上面的 117,035,726 bytes / `AEF2...`。
+> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。本地已生成 `build/niuniu-v4.2.1-nokey.apk` 并清空 `api_key` / `agnes_key`，117,035,726 bytes，SHA256 `29EE980394D7682113503A6AEA35D16777347765D3939ACE95E07696F56DBDC1`；安装后需在设置里填 Key。本地自用完整版是上面的 117,035,726 bytes / `846B...`。
 
 ---
 
@@ -25,9 +25,9 @@
 
 | 范围 | 文件数 | 物理行 | 有效代码 |
 |---|---:|---:|---:|
-| 全部 GDScript | 62 | 25,920 | 22,721 |
-| 手机模块 `scripts/mobile/` | 13 | 10,982 | 9,664 |
-| 其中主 UI `mobile_ui.gd` | 1 | 7,736 | 6,948 |
+| 全部 GDScript | 62 | 25,951 | 22,751 |
+| 手机模块 `scripts/mobile/` | 13 | 11,013 | 9,694 |
+| 其中主 UI `mobile_ui.gd` | 1 | 7,767 | 6,978 |
 | 图片收藏/表情 `gallery.gd` | 1 | 592 | 509 |
 | 专业折纸组件 `paper_kit.gd` | 1 | 300 | 264 |
 | 主题配置 `paper_theme.gd` | 1 | 29 | 25 |
@@ -86,9 +86,9 @@ $env:ANDROID_SDK_ROOT='F:\AndroidBuild\sdk'
 
 - `build/niuniu.apk` / `build/牛牛伴生版_v4.2.1.apk`
 - 117,035,726 bytes
-- SHA256：`AEF2CC9BEF8FA502637C056F3AE04996AB924B038C415B40D5A732847CF32E82`
+- SHA256：`846B158CA28389B0C2C916286D59229B2B386564E19C49058240C14CD87E6026`
 - versionCode 14 / versionName 4.2.1；含 arm64-v8a / armeabi-v7a / x86_64
-- 无 Key 包：`build/niuniu-v4.2.1-nokey.apk`，117,035,726 bytes，SHA256 `841BD760E927DA4661F030E4345AA0B790AE7F65C7A097BA830465AD07C5C4D3`
+- 无 Key 包：`build/niuniu-v4.2.1-nokey.apk`，117,035,726 bytes，SHA256 `29EE980394D7682113503A6AEA35D16777347765D3939ACE95E07696F56DBDC1`
 - 本轮继续把 `build/` 放在 `.gdignore`，构建不把截图素材打进 APK。
 
 ---
@@ -116,7 +116,7 @@ v4.2.1 音乐页体验重做版已实测（MuMu Android 12，1080×1920；20:9 �
 - 18 行池滚到 34 条最底部无空白；结果上限 100，页脚“展开更多”默认隐藏，避免之前点页脚误暂停。
 - 中文输入“稻香”可正常搜索；旧文本残留问题仍需在真机输入法下再看一次。
 - 20:9（1080×2400）音乐页截图 `music_v421_20x9.png`：播放器、搜索卡、结果卡、底栏无重叠；空态结果区偏空但不遮挡。
-- 截图目录：`F:\桌宠开发记录\v420_review\`，关键图 `music_v421_jay_official.png`、`music_v421_daoxiang4.png`、`music_v421_jay_final3.png`、`music_v421_all_bottom.png`、`music_v421_20x9.png`。
+- 截图目录：`F:\桌宠开发记录\v420_review\`，关键图 `music_v421_final_jay3.png`、`music_v421_daoxiang4.png`、`music_v421_all_bottom.png`、`music_v421_20x9.png`。
 
 v4.2.0 布局与性能优化版已实测：
 
@@ -238,6 +238,7 @@ PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建
 - **同名多版本高亮**：`music.gd` 新增 `cur_rid`，`_play_index()` 写入当前 rid；结果行按 rid 判断，不再只看歌名+来源，KTV/伴奏/现场同名版本不会一起变“播放中”。
 - **搜索源换血**：`music.gd` 新增 `search_official(kw)`，复用 QQ smartbox 最多取 4 条官方元数据；`_music_search_now()` 只请求酷我 40 首，再 `await _music_sort_kuwo()`；B 站不再参与正常搜索。
 - **原唱判定**：QQ 官方歌名归一化 + 歌手别名（周杰伦↔Jay Chou、Bandari↔班得瑞、林俊杰↔JJ Lin 等 18 组）完整相等才算 `official`；同名只认第一个，后续同名换歌手降为“翻唱”；`&` 不再当多歌手分隔符，周杰伦&林俊杰不会被误判成周杰伦原唱。
+- **官方缺失补搜**：酷我模糊搜索常漏掉 QQ 官方前几首；缺哪首就按官方歌名再搜 5 条酷我，只收同名同歌手、时长≥30 秒的结果补进列表，保证搜“周杰伦”时 `搁浅 / 七里香` 这类官方原唱能置顶。
 - **相关性过滤**：歌名包含关键词、歌名被关键词包含（长度≥2）、歌手完整相等、歌手别名 key 完整相等；不再用 artist `contains`。搜“Annie”不再留下《为你加油》这类只在合唱串里带 Annie 的歌。
 - **杂项沉底与片段过滤**：`demo/女生版/男声版/阿卡贝拉/堵桥/DJ/伴奏/教学/现场/翻唱` 归入翻唱或杂项；小于 30 秒的片段不进入结果；干净结果≥8 时剔除翻唱/杂项。
 - **徽标口径**：官方=原唱（绿“原”）、`ver==1`=翻唱、`ver==2`=音频、其余=正版；B 站“原版”文案保留给旧缓存/队列，正常搜索不再产生 B 站条目。
@@ -248,7 +249,7 @@ PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建
 **实测（MuMu Android 12，1080×1920）**
 
 - 搜“Annie”：首行 `Annie's Wonderland（安妮的仙境）/ Bandari / 3:26 / 原唱`，后面只留标题或歌手真正含 Annie 的条目。
-- 搜“周杰伦”：首行 `搁浅 / 周杰伦 / 2:31 / 原唱`，15/15 全为周杰伦录音室条目；旧版第一屏 B 站考级/花絮已消失。
+- 搜“周杰伦”：首行 `搁浅 / 周杰伦 / 2:31 / 原唱`、第二行 `七里香 / 周杰伦 / 原唱`，15/15 全为周杰伦录音室条目；旧版第一屏 B 站考级/花絮已消失。
 - 搜“稻香”：首行 `稻香 / 周杰伦 / 3:07 / 原唱`；TFBOYS、王俊凯、厦门六中合唱团等同名换歌手条目统一标“翻唱”，不再冒充“正版”。
 - 播放“花海”：仅该行变米色/暂停图标，其他同名行保持普通；列表中间上滑/下滑后播放器仍停在原曲，无误触。
 - 结果页 nodes=360、draw_calls=158～160；切页 music 125.36 ms、冷启动 175 ms。
@@ -257,9 +258,9 @@ PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建
 
 **构建**
 
-- 完整包：`build/牛牛伴生版_v4.2.1.apk`，117,035,726 bytes，SHA256 `AEF2CC9BEF8FA502637C056F3AE04996AB924B038C415B40D5A732847CF32E82`。
-- 无 Key 包：`build/niuniu-v4.2.1-nokey.apk`，117,035,726 bytes，SHA256 `841BD760E927DA4661F030E4345AA0B790AE7F65C7A097BA830465AD07C5C4D3`。
-- 代码规模：62 个 GDScript / 25,920 物理行 / 22,721 有效；`scripts/mobile/` 13 文件 / 10,982 行 / 9,664 有效；`mobile_ui.gd` 7,736 行；`paper_kit.gd` 300 行；`gallery.gd` 592 行。
+- 完整包：`build/牛牛伴生版_v4.2.1.apk`，117,035,726 bytes，SHA256 `846B158CA28389B0C2C916286D59229B2B386564E19C49058240C14CD87E6026`。
+- 无 Key 包：`build/niuniu-v4.2.1-nokey.apk`，117,035,726 bytes，SHA256 `29EE980394D7682113503A6AEA35D16777347765D3939ACE95E07696F56DBDC1`。
+- 代码规模：62 个 GDScript / 25,951 物理行 / 22,751 有效；`scripts/mobile/` 13 文件 / 11,013 行 / 9,694 有效；`mobile_ui.gd` 7,767 行；`paper_kit.gd` 300 行；`gallery.gd` 592 行。
 
 ### 2026-12-08 v4.2.0 布局与性能优化（四 Tab / 设置拆分 / 成长报告 / 日记本 / 商店单滚动 / 纸艺约束）
 

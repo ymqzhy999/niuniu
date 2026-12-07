@@ -5042,6 +5042,38 @@ func _music_sort_kuwo(list: Array, q := "") -> Array:
 		s["order"] = i
 		out.append(s)
 		i += 1
+	# 酷我模糊搜索经常漏掉 QQ 官方前几首；缺哪首就按官方歌名补一首酷我可播，保证原唱能置顶。
+	var seen_pairs := {}
+	for s0 in out:
+		var sn := _music_norm_title(str(s0.get("name", "")))
+		var sa := _music_artist_key(str(s0.get("artist", "")))
+		seen_pairs[sn + "|" + sa] = true
+	var off_order := 1000
+	for o in offs:
+		var on: String = str(o["norm"])
+		var oa: String = str(o["artist"])
+		if on == "" or seen_pairs.has(on + "|" + oa):
+			continue
+		var extra: Array = await host.music.search(str(o["name"]), 5)
+		for e in extra:
+			if not (e is Dictionary):
+				continue
+			var en := _music_norm_title(str(e.get("name", "")))
+			var ea := _music_artist_key(str(e.get("artist", "")))
+			if en != on or ea != oa:
+				continue
+			if float(e.get("dur", 0.0)) > 0.0 and float(e.get("dur", 0.0)) < 30.0:
+				continue
+			e["name"] = _music_html_clean(str(e.get("name", "")))
+			e["artist"] = _music_html_clean(str(e.get("artist", "")))
+			e["ver"] = 0
+			e["official"] = true
+			e["sort"] = -1
+			e["order"] = off_order
+			off_order += 1
+			out.append(e)
+			seen_pairs[en + "|" + ea] = true
+			break
 	# 去掉酷我模糊搜索带出来的无关歌：歌名或歌手必须真的命中关键词。
 	var qn := _music_norm_title(q)
 	var qk := _music_artist_key(q)
@@ -5064,7 +5096,6 @@ func _music_sort_kuwo(list: Array, q := "") -> Array:
 				clean_out.append(s)
 		out = clean_out
 	out.sort_custom(_sort_music_results)
-	print("[音乐] %s：酷我命中 %d 首，官方原唱 %d 条" % [q, out.size(), offs.size()])
 	return out
 
 
