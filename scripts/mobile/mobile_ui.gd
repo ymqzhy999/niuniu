@@ -1343,9 +1343,9 @@ func _build_home() -> void:
 	thought_back2.anchor_left = 0.0
 	thought_back2.anchor_right = 0.0
 	thought_back2.offset_left = 14
-	thought_back2.offset_top = _safe_top() + 150
+	thought_back2.offset_top = _safe_top() + 144
 	thought_back2.offset_right = 307
-	thought_back2.offset_bottom = _safe_top() + 250
+	thought_back2.offset_bottom = _safe_top() + 234
 	thought_back2.rotation = 0.030
 	thought_back2.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	home_page.add_child(thought_back2)
@@ -1353,9 +1353,9 @@ func _build_home() -> void:
 	thought_back.anchor_left = 0.0
 	thought_back.anchor_right = 0.0
 	thought_back.offset_left = 29
-	thought_back.offset_top = _safe_top() + 160
+	thought_back.offset_top = _safe_top() + 150
 	thought_back.offset_right = 309
-	thought_back.offset_bottom = _safe_top() + 248
+	thought_back.offset_bottom = _safe_top() + 230
 	thought_back.rotation = -0.018
 	thought_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	home_page.add_child(thought_back)
@@ -1364,9 +1364,9 @@ func _build_home() -> void:
 	thought.anchor_left = 0.0
 	thought.anchor_right = 0.0
 	thought.offset_left = 22
-	thought.offset_top = _safe_top() + 154
+	thought.offset_top = _safe_top() + 146
 	thought.offset_right = 302
-	thought.offset_bottom = _safe_top() + 242
+	thought.offset_bottom = _safe_top() + 228
 	thought.mouse_filter = Control.MOUSE_FILTER_PASS
 	thought.gui_input.connect(func(ev):
 		if ev is InputEventMouseButton and ev.pressed:
@@ -1383,8 +1383,8 @@ func _build_home() -> void:
 	thought_tape.anchor_bottom = 0.0
 	thought_tape.offset_left = 196
 	thought_tape.offset_right = 278
-	thought_tape.offset_top = _safe_top() + 146
-	thought_tape.offset_bottom = _safe_top() + 164
+	thought_tape.offset_top = _safe_top() + 138
+	thought_tape.offset_bottom = _safe_top() + 156
 	# 右下角盖一枚小小的“哞”字章，像手账里盖的日期章。
 	var seal := Panel.new()
 	seal.add_theme_stylebox_override("panel", _style(Color(1, 1, 1, 0), 4, DANGER, 2, 0))
@@ -1394,8 +1394,8 @@ func _build_home() -> void:
 	seal.anchor_bottom = 0.0
 	seal.offset_left = 238
 	seal.offset_right = 280
-	seal.offset_top = _safe_top() + 192
-	seal.offset_bottom = _safe_top() + 234
+	seal.offset_top = _safe_top() + 168
+	seal.offset_bottom = _safe_top() + 210
 	seal.rotation = 0.16
 	seal.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var seal_text := _label("哞", 13, DANGER, true)
@@ -7184,7 +7184,7 @@ func _focus_camera(page_key: String) -> void:
 	if host.cam == null:
 		return
 	var target_size := 3.05
-	var target_y := -0.21
+	var target_y := -0.16
 	# 20:9 长屏按宽定相机时上下会留一大片空，适当推近让牛牛撑住画面。
 	var aspect := float(root.size.y) / maxf(1.0, float(root.size.x))
 	if page_key == "home" and aspect >= 1.95:

@@ -8,14 +8,14 @@
 - 当前构建：`build/niuniu.apk`（v4.2.0「布局与性能优化版」）
 - 交付副本：`build/牛牛伴生版_v4.2.0.apk`
 - 版本：versionCode 13 / versionName 4.2.0
-- APK：117,027,534 bytes，SHA256 `020E79368E1DE1D6E9EC1E276D773ADDC9FC576B18BFEAD0AD0AB2E353380CB0`
+- APK：117,027,534 bytes，SHA256 `9A6B0739B5A6441BA6EB4970A0040D5D626B26074EF2C0BB25C6DBEACB964D8D`
 - 数据保留：`package/retain_data_on_uninstall=true`，更新同包名 + 同签名会保留 `user://data/`；卸载时 Android 10+ 会提供“保留应用数据”选项
 - 设计分辨率：540×960，竖屏，`canvas_items` + `expand`
 - 渲染：GL Compatibility，保证模拟器和中低端手机能跑
 
 > ⚠️ 构建说明：按用户要求，`assets/default_keys.cfg` 已打进 APK，用于首次启动自动填 Key；这意味着 APK 里能提取到 Key。**仅限自用，不要公开发布或发给别人**。若要公开分发，先清空 seed 文件并改成让用户自己填 Key。
 >
-> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。本地已生成 `build/niuniu-v4.2.0-nokey.apk` 并清空 `api_key` / `agnes_key`，117,027,534 bytes，SHA256 `43583DF4492DD854C9EE981C9D1DF962FF19E94C1491CB6BC08B2D300A4C3063`；安装后需在设置里填 Key。本地自用完整版是上面的 117,027,534 bytes / `020E...`。
+> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。本地已生成 `build/niuniu-v4.2.0-nokey.apk` 并清空 `api_key` / `agnes_key`，117,027,534 bytes，SHA256 `0D9CFFBEBE47D6DE3450D14ABFB9B3052D929D24422B321893BF6CC39722BA42`；安装后需在设置里填 Key。本地自用完整版是上面的 117,027,534 bytes / `020E...`。
 
 ---
 
@@ -86,9 +86,9 @@ $env:ANDROID_SDK_ROOT='F:\AndroidBuild\sdk'
 
 - `build/niuniu.apk` / `build/牛牛伴生版_v4.2.0.apk`
 - 117,027,534 bytes
-- SHA256：`020E79368E1DE1D6E9EC1E276D773ADDC9FC576B18BFEAD0AD0AB2E353380CB0`
+- SHA256：`9A6B0739B5A6441BA6EB4970A0040D5D626B26074EF2C0BB25C6DBEACB964D8D`
 - versionCode 13 / versionName 4.2.0；含 arm64-v8a / armeabi-v7a / x86_64
-- 无 Key 包：`build/niuniu-v4.2.0-nokey.apk`，117,027,534 bytes，SHA256 `43583DF4492DD854C9EE981C9D1DF962FF19E94C1491CB6BC08B2D300A4C3063`
+- 无 Key 包：`build/niuniu-v4.2.0-nokey.apk`，117,027,534 bytes，SHA256 `0D9CFFBEBE47D6DE3450D14ABFB9B3052D929D24422B321893BF6CC39722BA42`
 - 本轮继续把 `build/` 放在 `.gdignore`，构建不把截图素材打进 APK。
 
 ---
@@ -226,6 +226,7 @@ PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建
 - **日记本**：封面、信纸、日期/心情印章、手写签名、页码、随机 −1°~1°、阅读对折动效（scale.x 0.04→1 / 280ms）；记录页三栏入口。
 - **商店**：分类固定、货架与结算同一个纵向滚动；30 种食物（24 常规 + 6 新品：蜂蜜松饼/草莓奶昔/海苔饭团/焦糖布丁/胡萝卜蛋糕/苹果）；每帧最多 6 张卡；商品属性抽屉与投喂抽屉都实测打开。
 - **音乐**：B 站元数据优先排序、匹配酷我可播；搜索缓存 10 分钟、B 站元数据缓存 1 小时、2/3 页后台追加；行对象绑定歌曲，修复后台重排后点错歌；标题清洗 HTML 实体和私用区字符；下载队列最多 2 并发，进度只改单行。
+- **首页头部留白**：思考卡高度收到 82、整体上移 8px，默认相机下移 0.05；卡片与阴影不再贴住牛牛头顶，1080×1920 与 20:9 都已复测。
 - **纸艺约束**：`_add_fold` 固定 22px 三层几何；卡片阴影 0 3 8 / alpha 0.10；按钮和输入框圆角 6；我的页 1 折角 / 1 胶带 / 1 印章，音乐页 1 折角，聊天胶带 ≤2。
 - **响应式与性能**：20:9（1080×2400）长屏首页相机推近 2.70；`project.godot` 设 max_fps 60、MSAA off、方向阴影 off、3D scale 0.85；“我的”页启动时预建，首次切页从 24ms 降到 10.48ms，冷启动仍 171ms。
 
@@ -239,8 +240,8 @@ PC 端数据仍保留在 `C:\Users\ymq\AppData\Roaming\Godot\app_userdata\新建
 
 **构建**
 
-- 完整包：`build/牛牛伴生版_v4.2.0.apk`，117,027,534 bytes，SHA256 `020E79368E1DE1D6E9EC1E276D773ADDC9FC576B18BFEAD0AD0AB2E353380CB0`。
-- 无 Key 包：`build/niuniu-v4.2.0-nokey.apk`，117,027,534 bytes，SHA256 `43583DF4492DD854C9EE981C9D1DF962FF19E94C1491CB6BC08B2D300A4C3063`；已检查 APK 内 `assets/assets/default_keys.cfg` 的 `api_key=""` / `agnes_key=""`。
+- 完整包：`build/牛牛伴生版_v4.2.0.apk`，117,027,534 bytes，SHA256 `9A6B0739B5A6441BA6EB4970A0040D5D626B26074EF2C0BB25C6DBEACB964D8D`。
+- 无 Key 包：`build/niuniu-v4.2.0-nokey.apk`，117,027,534 bytes，SHA256 `0D9CFFBEBE47D6DE3450D14ABFB9B3052D929D24422B321893BF6CC39722BA42`；已检查 APK 内 `assets/assets/default_keys.cfg` 的 `api_key=""` / `agnes_key=""`。
 - 代码规模：62 个 GDScript / 25,617 物理行 / 22,444 有效；`scripts/mobile/` 13 文件 / 10,704 行 / 9,408 有效；`mobile_ui.gd` 7,458 行；`paper_kit.gd` 300 行；`gallery.gd` 592 行。
 
 ### 2026-12-07 v4.1.7 稳定性修复 / 列表局部刷新 / 图片内存上限
