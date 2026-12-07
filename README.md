@@ -15,7 +15,7 @@
 
 > ⚠️ 构建说明：按用户要求，`assets/default_keys.cfg` 已打进 APK，用于首次启动自动填 Key；这意味着 APK 里能提取到 Key。**仅限自用，不要公开发布或发给别人**。若要公开分发，先清空 seed 文件并改成让用户自己填 Key。
 >
-> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。仓库附带的 `build/牛牛伴生版_性能优化版_v4.1.2_无Key.apk` 已清空 `api_key` / `agnes_key`，SHA256 `0B790614D702BB4F6B7708F10261262987C731DBD7D4734BC8CF3BE411CD2BB9`；安装后需在设置里填 Key。本地自用完整版仍是上面的 122,940,687 bytes / `9D9B...`。
+> GitHub 公开仓库版：源码不提交 `assets/default_keys.cfg`（已加入 `.gitignore`），克隆后请复制 `assets/default_keys.example.cfg` 为 `assets/default_keys.cfg` 并填入自己的 Key。仓库附带的 `build/niuniu-v4.1.2-nokey.apk` 已清空 `api_key` / `agnes_key`，SHA256 `0B790614D702BB4F6B7708F10261262987C731DBD7D4734BC8CF3BE411CD2BB9`；安装后需在设置里填 Key。本地自用完整版仍是上面的 122,940,687 bytes / `9D9B...`。
 
 ---
 

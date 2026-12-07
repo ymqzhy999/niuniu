@@ -10,7 +10,7 @@
 /build/*.log
 /build/*.zip
 /build/*.tmp/
-!/build/牛牛伴生版_性能优化版_v4.1.2_无Key.apk
+!/build/niuniu-v4.1.2-nokey.apk
 
 # 本地真实 API Key，禁止入库
 /assets/default_keys.cfg
